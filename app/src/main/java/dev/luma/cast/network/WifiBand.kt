@@ -10,6 +10,7 @@ import android.os.Build
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 internal enum class WifiBand { GHZ_2_4, GHZ_5, GHZ_6 }
@@ -32,7 +33,11 @@ internal fun observeWifiBand(context: Context): Flow<WifiBand?> = callbackFlow<W
                 Build.VERSION.SDK_INT >= 31 -> caps.transportInfo as? WifiInfo
                 else -> {
                     @Suppress("DEPRECATION")
-                    context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo
+                    try {
+                        context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo
+                    } catch (_: SecurityException) {
+                        null
+                    }
                 }
             }
             trySend(info?.frequency?.let(::wifiBand))
@@ -44,4 +49,4 @@ internal fun observeWifiBand(context: Context): Flow<WifiBand?> = callbackFlow<W
     }
     manager.registerDefaultNetworkCallback(callback)
     awaitClose { manager.unregisterNetworkCallback(callback) }
-}.distinctUntilChanged()
+}.catch { emit(null) }.distinctUntilChanged()

@@ -3,6 +3,7 @@ package dev.luma.cast.playback
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import dev.luma.cast.media.*
 import dev.luma.cast.network.LocalServer
@@ -13,7 +14,6 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 
 class MihuraCastApp : Application() {
     val controller by lazy { Controller(this) }
@@ -28,13 +28,16 @@ data class PlayerState(
     val link: Link = Link.INITIALIZING,
     val recovering: Boolean = false,
     val tv: String? = null,
+    val receiver: Receiver = Receiver.OTHER,
     val phase: Phase = Phase.IDLE,
     val destination: Destination? = null,
     val mode: Mode? = null,
     val fraction: Float? = null,
     val position: Long = 0,
+    val resumeFromMs: Long? = null,
     val duration: Long = 0,
     val browserUrl: String? = null,
+    val directUrl: String? = null,
     val options: PlaybackOptions = PlaybackOptions(),
     val loadingCaptions: Boolean = false,
     val problem: Problem? = null,
@@ -57,11 +60,13 @@ class Controller(private val app: Application) : CastEvents {
 
     val reader = VideoReader(app)
     private val recent = RecentVideos(app)
+    private val diagnostics = CastDiagnostics(app, scope)
     private val cast = CastGateway(this)
     private var selection: Job? = null
     private var captions: Job? = null
     private var stream: Job? = null
     private var reconnect: Job? = null
+    private var checkpoint = ResumePoint()
     private var sessionId = 0
     private val service = Intent(app, StreamService::class.java)
     private val cacheRoot = File(app.cacheDir, "streams")
@@ -90,7 +95,7 @@ class Controller(private val app: Application) : CastEvents {
             try {
                 val video = reader.inspect(uri)
                 state = state.copy(
-                    video = video, phase = Phase.IDLE, position = 0, duration = video.durationMs,
+                    video = video, phase = Phase.IDLE, position = 0, duration = video.durationMs, resumeFromMs = null,
                     mode = null, problem = null, options = PlaybackOptions()
                 )
                 startup.await()
@@ -108,7 +113,7 @@ class Controller(private val app: Application) : CastEvents {
         if (state.active) return
         selection?.cancel()
         captions?.cancel()
-        state = state.copy(video = null, phase = Phase.IDLE, mode = null, problem = null,
+        state = state.copy(video = null, phase = Phase.IDLE, mode = null, problem = null, resumeFromMs = null,
             options = PlaybackOptions(), loadingCaptions = false)
     }
 
@@ -167,18 +172,23 @@ class Controller(private val app: Application) : CastEvents {
         }
     }
 
-    fun start(destination: Destination, compatibility: Boolean? = null) {
+    fun start(destination: Destination, profile: Profile? = null, resume: Boolean = false) {
         val video = state.video ?: return
         if (state.phase != Phase.IDLE || state.active || state.loadingCaptions) return
+        if (destination == Destination.CAST && state.receiver == Receiver.AUDIO_ONLY) return
         if (destination == Destination.CAST && state.link != Link.CONNECTED) {
             state = state.copy(problem = Problem.CONNECTION)
             return
         }
+        val from = if (resume && destination == Destination.CAST) state.resumeFromMs ?: 0L else 0L
+        checkpoint = ResumePoint(from)
         state = state.copy(
             phase = Phase.PREPARING,
-            mode = video.playbackMode(destination, compatibility ?: video.preferSmoothPlayback, state.options.rotation),
-            destination = destination, problem = null, fraction = null, position = 0
+            mode = video.playbackMode(destination, profile ?: video.recommendedProfile(state.receiver), state.options.rotation),
+            destination = destination, problem = null, fraction = null, position = from, resumeFromMs = null
         )
+        Log.i(TAG, "Stream starting destination=$destination mode=${state.mode} positionMs=$from")
+        diagnostic(CastEvent.START)
         val intent = Intent(service).putExtra(StreamService.ID, ++sessionId)
         try {
             app.startForegroundService(intent)
@@ -214,21 +224,27 @@ class Controller(private val app: Application) : CastEvents {
                     }
                     while (isActive) {
                         val server = withContext(Dispatchers.IO) {
-                            LocalServer(address, browser, media.resource) {
-                                scope.launch { if (isCurrent(id)) stop(Problem.PREPARE) }
+                            LocalServer(address, browser, media.resource) { failure ->
+                                scope.launch {
+                                    if (isCurrent(id)) {
+                                        Log.w(TAG, "Stream read failed type=${failure.javaClass.simpleName}")
+                                        stop(Problem.PREPARE)
+                                    }
+                                }
                             }.also { endpoint = it }
                         }
                         server.use {
                             if (browser) {
-                                state = state.copy(phase = Phase.SHARING, browserUrl = server.url + "/")
+                                state = state.copy(phase = Phase.SHARING, browserUrl = server.url + "/",
+                                    directUrl = "${server.url}/${media.path}")
                             } else {
                                 val resume = state.recovering
                                 if (resume && !cast.canResume()) return@coroutineScope stop(Problem.CONNECTION, false)
                                 state = state.copy(phase = Phase.BUFFERING, recovering = false)
-                                cast.load(video, media, server.url, state.options, resume)
-                                if (resume) Log.i("MihuraCast", "Resuming Cast on new local address")
+                                cast.load(video, media, server.url, state.options, checkpoint)
+                                if (resume) diagnostic(CastEvent.RELOAD)
                             }
-                            address = monitor(server, lan, address, receiver) ?: return@coroutineScope
+                            address = monitor(server, lan, address, media, video) ?: return@coroutineScope
                         }
                         server.shutdown()
                     }
@@ -237,8 +253,11 @@ class Controller(private val app: Application) : CastEvents {
                 throw e
             } catch (_: InsufficientSpace) {
                 if (isCurrent(id)) stop(Problem.SPACE)
-            } catch (_: Exception) {
-                if (isCurrent(id)) stop(Problem.PREPARE)
+            } catch (e: Exception) {
+                if (isCurrent(id)) {
+                    Log.w(TAG, "Stream failure type=${e.javaClass.simpleName}")
+                    stop(Problem.PREPARE)
+                }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     // Cancellation can win the dispatch back to Main after bind succeeded.
@@ -250,39 +269,80 @@ class Controller(private val app: Application) : CastEvents {
         stream?.start()
     }
 
-    /** Return a replacement address only when the receiver needs a new URL. */
+    /** Keep the old endpoint alive during recovery. Only a new address requires a new URL. */
     private suspend fun monitor(
-        server: LocalServer, lan: Lan, address: Inet4Address, receiver: Inet4Address?,
+        server: LocalServer, lan: Lan, address: Inet4Address, media: MediaStream, video: Video,
     ): Inet4Address? {
-        var bufferingSeconds = 0
         val browser = state.destination == Destination.BROWSER
+        val health = CastWatchdog(SystemClock.elapsedRealtime())
+        var network = lan.networkHandle
         while (currentCoroutineContext().isActive) {
             delay(5_000)
-            if (lan.address() != address) {
-                if (browser) {
-                    stop(Problem.NETWORK)
-                    break
-                }
-                Log.i("MihuraCast", "Cast network changed, waiting for Wi-Fi")
-                state = state.copy(recovering = true)
-                val next = awaitCastAddress(address, lan::address, confirmPlayback = {
-                    state.link == Link.CONNECTED && cast.receiverAddress == receiver && cast.confirmPlayback()
-                })
-                if (next == null) {
-                    stop(Problem.NETWORK_CHANGED, false)
-                    break
-                }
-                if (next != address) return next
-                Log.i("MihuraCast", "Cast network restored, keeping current stream")
-                state = state.copy(recovering = false)
-                bufferingSeconds = 0
+            val changed = lan.address() != address
+            if (browser) {
+                if (changed) return stopMonitoring(Problem.NETWORK)
+                if (server.idleSeconds >= 900) return stopMonitoring(Problem.TIMEOUT)
                 continue
             }
-            bufferingSeconds = if (state.phase == Phase.BUFFERING) bufferingSeconds + 5 else 0
-            if (browser && server.idleSeconds >= 900) stop(Problem.TIMEOUT)
-            if (bufferingSeconds >= 45) stop(Problem.RECEIVER)
+
+            if (changed || lan.networkHandle != network || state.recovering || state.link != Link.CONNECTED) {
+                val reason = when {
+                    changed -> CastEvent.ADDRESS_CHANGED
+                    lan.networkHandle != network -> CastEvent.NETWORK_REPLACED
+                    state.link != Link.CONNECTED -> CastEvent.ROUTE_LOST
+                    else -> CastEvent.STATUS_TIMEOUT
+                }
+                diagnostics.record(reason, state, checkpoint.positionMs, server.idleSeconds)
+                state = state.copy(recovering = true)
+                val restored = awaitCastAddress(lan::address, confirmPlayback = {
+                    val report = if (state.link == Link.CONNECTED) cast.confirmPlayback() else null
+                    if (report != null) playback(report.phase, report.positionMs)
+                    report != null && cast.canResume()
+                }) ?: return stopMonitoring(if (changed) Problem.NETWORK_CHANGED else Problem.CONNECTION)
+                // A suspension or another sender can win the race with the final LAN check.
+                if (state.link != Link.CONNECTED || !cast.canResume()) continue
+                if (restored != address) return restored
+                network = lan.networkHandle
+                state = state.copy(recovering = false)
+                health.resetAfterReconnect(SystemClock.elapsedRealtime())
+                diagnostic(CastEvent.VERIFIED)
+                continue
+            }
+
+            if (!health.due(SystemClock.elapsedRealtime())) continue
+            val reply = cast.confirmPlayback()
+            currentCoroutineContext().ensureActive()
+            val now = SystemClock.elapsedRealtime()
+            val action = if (reply == null) {
+                health.onMiss(now)
+            } else {
+                playback(reply.phase, reply.positionMs)
+                health.onReply(now, reply)
+            }
+            when (action) {
+                CastWatchdog.Action.WAIT -> Unit
+                CastWatchdog.Action.RECOVER -> state = state.copy(recovering = true)
+                CastWatchdog.Action.RELOAD -> {
+                    if (!cast.canResume()) continue
+                    diagnostics.record(CastEvent.STALLED, state, checkpoint.positionMs, server.idleSeconds)
+                    state = state.copy(phase = Phase.BUFFERING)
+                    cast.load(video, media, server.url, state.options, checkpoint)
+                }
+                CastWatchdog.Action.STOP -> return stopMonitoring(Problem.RECEIVER)
+            }
         }
         return null
+    }
+
+    private fun stopMonitoring(problem: Problem): Inet4Address? {
+        stop(problem, stopReceiver = false)
+        return null
+    }
+
+    override fun diagnostic(event: CastEvent, code: Int?) {
+        if (state.destination == Destination.CAST) {
+            diagnostics.record(event, state, checkpoint.positionMs, code = code)
+        }
     }
 
     fun toggle() = cast.toggle()
@@ -291,9 +351,11 @@ class Controller(private val app: Application) : CastEvents {
     fun stop(problem: Problem? = null, stopReceiver: Boolean = true) {
         if (!state.active) return
         val casting = state.destination == Destination.CAST
+        val retry = if (casting && problem != null) checkpoint.forRetry(state.duration) else null
+        if (casting) diagnostics.record(CastEvent.END, state, checkpoint.positionMs, problem = problem)
         state = state.copy(
-            phase = Phase.IDLE, destination = null, browserUrl = null,
-            problem = problem, fraction = null, position = 0, recovering = false,
+            phase = Phase.IDLE, destination = null, browserUrl = null, directUrl = null,
+            problem = problem, fraction = null, position = 0, recovering = false, resumeFromMs = retry,
             options = state.options.copy(showCaptions = true)
         )
         if (casting) {
@@ -305,53 +367,60 @@ class Controller(private val app: Application) : CastEvents {
         app.stopService(service)
     }
 
-    override fun connection(link: Link, name: String?, failed: Boolean) {
+    override fun connection(link: Link, name: String?, failed: Boolean, receiver: Receiver) {
         reconnect?.cancel()
+        val active = state.destination == Destination.CAST
+        val recovering = active && (state.recovering || link == Link.RECONNECTING)
+        Log.i(TAG, "Cast link=${state.link}->$link failed=$failed recovering=$recovering")
         state = state.copy(
-            link = link,
-            tv = if (link == Link.RECONNECTING) state.tv else name,
+            link = link, recovering = recovering,
+            receiver = if (recovering && name == null) state.receiver else receiver,
+            tv = if (recovering && name == null) state.tv else name,
             problem = when {
                 failed && !state.active -> Problem.CONNECTION
                 state.problem == Problem.CONNECTION && link in setOf(Link.CONNECTING, Link.CONNECTED) -> null
                 else -> state.problem
             }
         )
+        if (!active) return
         if (link == Link.RECONNECTING) {
+            // The SDK can drop its session without Android ever changing the Wi-Fi address.
+            // The stream monitor owns the deadline, including across consecutive rejoin attempts.
+            val title = state.video?.title ?: return
             reconnect = scope.launch {
-                withTimeoutOrNull(45_000) {
-                    if (failed) {
-                        // Some phones terminate the SDK session as soon as Wi-Fi drops.
-                        // Only reselect a route after a confirmed network interruption.
-                        val lost = states.first { it.recovering }
-                        lost.video?.let { cast.rejoin(app, it.title) }
-                    }
-                    awaitCancellation()
-                }
-                if (state.destination == Destination.CAST) {
-                    stop(if (failed || state.recovering) Problem.NETWORK_CHANGED else Problem.CONNECTION, false)
+                try {
+                    if (!failed) delay(5_000) // Let the Cast SDK resume its own session first.
+                    cast.rejoin(app, title)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cast route selection failed type=${e.javaClass.simpleName}")
+                    stop(Problem.CONNECTION, false)
                 }
             }
         }
-        if (link == Link.READY && state.destination == Destination.CAST) {
-            val problem = when {
-                !failed -> null
-                state.recovering -> Problem.NETWORK_CHANGED
-                else -> Problem.CONNECTION
-            }
-            stop(problem, false)
+        if (link == Link.READY) {
+            stop(if (failed) Problem.CONNECTION else null, false)
         }
     }
 
-    override fun playback(phase: Phase) {
-        if (state.destination == Destination.CAST) state = state.copy(phase = phase)
+    override fun playback(phase: Phase, positionMs: Long) {
+        if (state.destination != Destination.CAST) return
+        checkpoint = checkpoint.updated(CastReport(phase, positionMs), state.recovering)
+        if (phase != state.phase) {
+            Log.i(TAG, "Cast phase=${state.phase}->$phase positionMs=${checkpoint.positionMs}")
+            state = state.copy(phase = phase)
+        }
     }
 
     override fun position(ms: Long, durationMs: Long) {
-        if (state.destination != Destination.CAST) return
+        if (state.destination != Destination.CAST || state.recovering) return
         state = state.copy(position = ms.coerceAtLeast(0), duration = durationMs.takeIf { it > 0 } ?: state.duration)
     }
 
     override fun ended(error: Boolean) {
         if (state.destination == Destination.CAST) stop(if (error) Problem.RECEIVER else null, false)
     }
+
+    private companion object { const val TAG = "MihuraCast" }
 }

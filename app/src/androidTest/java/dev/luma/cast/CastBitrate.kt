@@ -8,6 +8,7 @@ import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import dev.luma.cast.media.Destination
+import dev.luma.cast.media.Profile
 import dev.luma.cast.media.Mode
 import dev.luma.cast.media.playbackMode
 import dev.luma.cast.playback.Controller
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.first
 internal suspend fun measureDirectPlayback(app: MihuraCastApp, controller: Controller) = coroutineScope {
     val states = controller.states
     val video = checkNotNull(states.value.video) { "Test video was cleared" }
-    check(video.playbackMode(Destination.CAST, false) == Mode.MP4) { "Use a direct-play MP4" }
+    check(video.playbackMode(Destination.CAST, Profile.STANDARD) == Mode.MP4) { "Use a direct-play MP4" }
     val framework = CompletableDeferred<CastContext>()
     CastContext.getSharedInstance(app, Dispatchers.IO.asExecutor())
         .addOnSuccessListener { framework.complete(it) }
@@ -36,7 +37,7 @@ internal suspend fun measureDirectPlayback(app: MihuraCastApp, controller: Contr
     fun log(message: String) = Log.i("CastBitrate", "elapsed=${elapsed()} $message")
     log("direct kbps=${video.size * 8 / video.durationMs} size=${video.size} duration=${video.durationMs} " +
         "source=${video.width}x${video.height} fps=${video.frameRate}")
-    controller.start(Destination.CAST, compatibility = false)
+    controller.start(Destination.CAST, profile = Profile.STANDARD)
     withTimeout(45_000) {
         states.first {
             check(it.active && it.problem == null && it.mode == Mode.MP4) { "Direct playback failed: ${it.problem}" }

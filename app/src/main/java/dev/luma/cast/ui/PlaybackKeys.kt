@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -34,6 +35,51 @@ import dev.luma.cast.playback.Controller
 import dev.luma.cast.playback.PlayerState
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToInt
+
+private fun Profile.title() = when (this) {
+    Profile.STANDARD -> R.string.standard
+    Profile.SMOOTH -> R.string.smooth
+    Profile.COMPATIBLE -> R.string.compatibility
+}
+
+@Composable
+internal fun ProfileControl(video: Video, profile: Profile, suggested: Profile, rotation: Int, choose: (Profile) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    @Composable
+    fun detail(option: Profile) = when (option) {
+        Profile.STANDARD -> stringResource(R.string.standard_detail)
+        Profile.SMOOTH -> stringResource(if (rotation == 0) R.string.smooth_detail else R.string.smooth_rotated,
+            video.frameRate.roundToInt())
+        Profile.COMPATIBLE -> stringResource(R.string.compat_detail)
+    }
+    HorizontalDivider(color = Rule)
+    Column(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(profile.title()), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.change_profile), color = Cyan, fontWeight = FontWeight.Bold)
+        }
+        Text(detail(profile), color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.profiles)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                for (option in Profile.entries) {
+                    if (option == Profile.SMOOTH && !video.supportsSmoothPlayback) continue
+                    val title = stringResource(option.title())
+                    Choice(if (option == suggested) stringResource(R.string.suggested, title) else title,
+                        profile == option, Cyan, detail(option), lines = 6) {
+                        choose(option)
+                        open = false
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ open = false }) { Text(stringResource(R.string.done)) } }
+    )
+}
 
 private enum class Tool(val title: Int, val tint: Color) {
     CAPTIONS(R.string.subtitles, Cyan), ROTATE(R.string.rotation, Pink), SPEED(R.string.speed, Signal)
@@ -64,14 +110,14 @@ private fun RowScope.Key(
 }
 
 @Composable
-private fun Choice(text: String, checked: Boolean, tint: Color, detail: String? = null, choose: () -> Unit) {
+private fun Choice(text: String, checked: Boolean, tint: Color, detail: String? = null, lines: Int = 2, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(checked, role = Role.RadioButton, onClick = choose)
         .background(if (checked) tint.copy(alpha = .11f) else Color.Transparent, KeyShape)
         .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(text, color = if (checked) tint else Light, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            detail?.let { Text(it, fontSize = 13.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            detail?.let { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = Muted, maxLines = lines, overflow = TextOverflow.Ellipsis) }
         }
         if (checked) Icon(Icons.Filled.Check, null, tint = tint)
     }

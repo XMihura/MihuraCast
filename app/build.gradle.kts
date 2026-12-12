@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val platformTests = providers.gradleProperty("platformTests").isPresent
+
 android {
     namespace = "dev.luma.cast"
     compileSdk = 35
@@ -14,11 +16,19 @@ android {
         // The native media engine ships only these two ABIs.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    if (platformTests) {
+        sourceSets.getByName("test").java.srcDir("src/platformTest/java")
+        testOptions.unitTests.isIncludeAndroidResources = true
+        tasks.withType<Test>().configureEach {
+            systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            maxHeapSize = "2400m"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -37,6 +47,12 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".beta"
             versionNameSuffix = "-beta.2"
+            matchingFallbacks += "release"
+        }
+        create("alpha") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-alpha.1"
             matchingFallbacks += "release"
         }
         create("preview") {
@@ -62,6 +78,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
 
     testImplementation("junit:junit:4.13.2")
+    if (platformTests) testImplementation("org.robolectric:robolectric:4.14.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

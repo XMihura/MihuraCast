@@ -7,8 +7,6 @@ import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,12 +36,14 @@ import kotlin.math.roundToInt
 @Composable
 internal fun Player(state: PlayerState, controller: Controller, connect: () -> Unit, notify: () -> Unit) {
     val video = state.video ?: return
-    var compatibility by rememberSaveable(video.uri) { mutableStateOf(video.preferSmoothPlayback) }
+    var selected by rememberSaveable(video.uri) { mutableStateOf<Profile?>(null) }
+    val suggested = video.recommendedProfile(state.receiver)
+    val profile = selected ?: suggested
     var confirmBrowser by rememberSaveable { mutableStateOf(false) }
     val tv = state.tv ?: stringResource(R.string.tv)
-    val mode = state.mode.takeIf { state.active } ?: video.playbackMode(Destination.CAST, compatibility, state.options.rotation)
-    val start = { destination: Destination ->
-        controller.start(destination, compatibility)
+    val mode = state.mode.takeIf { state.active } ?: video.playbackMode(Destination.CAST, profile, state.options.rotation)
+    fun start(destination: Destination, resume: Boolean = false) {
+        controller.start(destination, profile, resume)
         notify()
     }
     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).border(1.dp, Rule, KeyShape).padding(2.dp)) {
@@ -92,6 +92,14 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
             if (state.loadingCaptions) {
                 Primary(stringResource(R.string.captions_load), enabled = false) {}
                 TextButton({ controller.chooseCaptions() }) { Text(stringResource(R.string.cancel_cc)) }
+            } else if (state.link == Link.CONNECTED && state.receiver == Receiver.AUDIO_ONLY) {
+                Text(stringResource(R.string.audio_only), color = Signal)
+                TextButton(onClick = connect) { Text(stringResource(R.string.connect_tv)) }
+            } else if (state.link == Link.CONNECTED && state.resumeFromMs != null) {
+                Primary(stringResource(R.string.resume_at, clockTime(state.resumeFromMs)), Symbol.Cast) {
+                    start(Destination.CAST, resume = true)
+                }
+                TextButton({ start(Destination.CAST) }) { Text(stringResource(R.string.from_start)) }
             } else if (state.link == Link.CONNECTED) {
                 Primary(stringResource(R.string.watch, tv), Symbol.Cast) { start(Destination.CAST) }
             } else if (state.link == Link.CONNECTING || state.link == Link.RECONNECTING) {
@@ -121,24 +129,8 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
                 Text(stringResource(R.string.rotation_info), Modifier.fillMaxWidth().padding(top = 10.dp),
                     color = Pink, fontSize = 14.sp, lineHeight = 19.sp)
             }
-            if (state.options.rotation == 0 || video.supportsSmoothPlayback) {
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = Rule)
-                Column(Modifier.fillMaxWidth().toggleable(compatibility, role = Role.Switch,
-                    onValueChange = { compatibility = it }).padding(vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(if (video.supportsSmoothPlayback) R.string.smooth else R.string.compatibility),
-                            Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Switch(checked = compatibility, onCheckedChange = null)
-                    }
-                    val details = when {
-                        !video.supportsSmoothPlayback -> stringResource(R.string.compat_detail)
-                        state.options.rotation != 0 -> stringResource(R.string.smooth_rotated, video.frameRate.roundToInt())
-                        else -> stringResource(R.string.smooth_detail, video.frameRate.roundToInt())
-                    }
-                    Text(details, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
-                }
-            }
+            Spacer(Modifier.height(16.dp))
+            ProfileControl(video, profile, suggested, state.options.rotation) { selected = it }
         }
         Phase.READING -> Unit
         Phase.PREPARING -> {
@@ -155,8 +147,20 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
             TextButton({ controller.stop() }) { Text(stringResource(R.string.cancel)) }
         }
         Phase.SHARING -> {
-            val url = state.browserUrl ?: return
+            var direct by rememberSaveable { mutableStateOf(false) }
+            val url = (if (direct) state.directUrl else state.browserUrl) ?: return
             Text(stringResource(R.string.sharing), fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (player in listOf(false, true)) {
+                    val active = direct == player
+                    Surface(onClick = { direct = player }, modifier = Modifier.weight(1f),
+                        shape = KeyShape, color = if (active) Cyan else Panel) {
+                        Text(stringResource(if (player) R.string.external_player else R.string.web_player),
+                            Modifier.padding(10.dp).heightIn(min = 28.dp), textAlign = TextAlign.Center,
+                            color = if (active) Ink else Light, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Text(url, Modifier.fillMaxWidth().background(Panel, KeyShape).padding(14.dp),
                 fontFamily = FontFamily.Monospace, fontSize = 17.sp, color = Cyan, textAlign = TextAlign.Center)
@@ -164,7 +168,8 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(context.getString(R.string.app_name), url))
                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
             }) { Text(stringResource(R.string.copy)) }
-            Text(stringResource(R.string.link_info), color = Muted, lineHeight = 21.sp, fontSize = 15.sp)
+            Text(stringResource(if (direct) R.string.direct_info else R.string.link_info),
+                color = Muted, lineHeight = 21.sp, fontSize = 15.sp)
             Spacer(Modifier.height(20.dp))
             Primary(stringResource(R.string.stop_link), Symbol.Stop) { controller.stop() }
         }
@@ -190,6 +195,7 @@ private fun Mode.text() = when (this) {
     Mode.REMUX -> R.string.remux
     Mode.AUDIO -> R.string.audio
     Mode.TRANSCODE -> R.string.convert
+    Mode.COMPATIBLE -> R.string.compatibility
     Mode.SMOOTH -> R.string.smooth
 }
 

@@ -20,14 +20,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class Lan(context: Context, private val receiver: Inet4Address?) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var directNetwork: Network? = null
+    // A new network can reuse the previous DHCP address between two monitor ticks.
+    var networkHandle: Long? = null
+        private set
 
     suspend fun address(): Inet4Address? = withContext(Dispatchers.IO) {
+        networkHandle = null
         val active = manager.activeNetwork ?: return@withContext null
         val caps = manager.getNetworkCapabilities(active) ?: return@withContext null
         if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             ) return@withContext null
+            networkHandle = active.networkHandle
             return@withContext manager.getLinkProperties(active)?.linkAddresses
                 ?.map { it.address }?.filterIsInstance<Inet4Address>()
                 ?.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
@@ -48,6 +53,7 @@ internal class Lan(context: Context, private val receiver: Inet4Address?) {
         if (directNetwork?.let { manager.getLinkProperties(it)?.directlyConnects(source, tv) } != true) {
             directNetwork = findNetwork(source, tv)
         }
+        networkHandle = directNetwork?.networkHandle
         source.takeIf { directNetwork != null }
     }
 

@@ -6,13 +6,29 @@
 
 MihuraCast plays videos stored on an Android phone on a TV. The interface follows the phone’s English or Spanish language setting. It works with 64-bit Android 8.0 or newer on ARM64 and x86-64.
 
-## Install MihuraCast Beta
+## MihuraCast Alpha 1
 
-[Download the signed Android APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-beta.2/MihuraCast-1.0.0-beta.2.apk) · [Release notes and SHA-256 checksum](https://github.com/XMihura/MihuraCast/releases/tag/v1.0.0-beta.2)
+[Download the signed APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) · [Release notes](https://github.com/XMihura/MihuraCast/releases/tag/v1.0.0-alpha.1) · [SHA-256](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk.sha256)
 
-Sign in to GitHub with an account that has access to this repository. Open the APK on your phone and follow the Android installation prompts. **MihuraCast Beta** installs alongside other editions and keeps its own settings.
+Install **MihuraCast Alpha** on the phone. It has its own icon and storage and can coexist with Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. Sign in with a GitHub account that has access to this repository.
 
-**En español** · Inicia sesión en GitHub con una cuenta que tenga acceso al repositorio. [Descarga el APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-beta.2/MihuraCast-1.0.0-beta.2.apk) y ábrelo en el móvil. Conecta el móvil y la tele a la misma red Wi-Fi, pulsa **Conectar** y elige un vídeo. Para enviar un MP4 compatible en 4K a su resolución original, deja el giro en 0° y desactiva la opción de reproducción fluida.
+**En español** · [Descarga la Alpha](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) e instálala en el móvil sin quitar ninguna otra versión. Necesitas Android 8 o posterior de 64 bits y acceso al repositorio. Conecta ambos dispositivos a la misma red de confianza y elige un vídeo.
+
+- **Conectar** abre Google Cast. Elige una pantalla y pulsa **Ver en**.
+- **Usar navegador o reproductor** crea un enlace temporal. En la tele, abre el enlace de **Navegador** o usa el de **Reproductor** en una app que acepte una dirección de red, como VLC.
+- **Cambiar** permite elegir **Estándar**, **Reproducción fluida** o **Modo de compatibilidad**. Para un MP4 4K compatible a resolución original, usa Estándar y giro de 0°. Prueba Compatibilidad si falla la imagen o el sonido.
+
+## Which devices can play a video?
+
+| Device | How to connect | Playback controls |
+| --- | --- | --- |
+| Chromecast or a TV with Google Cast enabled | Tap **Connect** and select the screen | Phone, with receiver support for subtitles and speed |
+| Smart TV, computer or tablet with an HTML5 browser | Choose **Use browser or player → Browser** and type the address | Browser controls. On supported remotes use OK, Play, Pause, or left and right to skip ten seconds |
+| TV box or computer with a network player such as VLC | Choose **Use browser or player → Video player** and open the network stream | The player manages its own controls. The direct link does not attach the app’s WebVTT track or speed selection |
+
+The same local link can serve independent viewers. Each viewer uses additional Wi-Fi bandwidth. Google Cast controls one receiver at a time. There is no synchronized multi-room playback, native AirPlay, DLNA or Miracast discovery. TV browser and network player links work without Google Play services. Devices must be able to reach the phone over local IPv4.
+
+**Testing status** · Previous builds played videos on a Philips Android TV from a Samsung phone. Alpha 1 adds compatibility and recovery changes tested on a PC. Extended screen-off playback, individual TV models and remote controls still need physical verification. See the [device test checklist](#manual-checks) and [report your results](https://github.com/XMihura/MihuraCast/issues/new?template=compatibility.md).
 
 ## Watch on a TV with Google Cast
 
@@ -25,7 +41,11 @@ If the TV does not appear, check Google Play services on the phone and Google Ca
 
 You can lock the phone while casting. If playback stops shortly after the screen turns off, check whether the phone joins a different saved Wi-Fi network that cannot reach the TV. On Samsung phones check **Settings → Connections → Wi-Fi → ⋮ → Intelligent Wi-Fi → Switch to better Wi-Fi networks**. Changing this setting affects all apps. Both networks need local access to the TV for automatic switching to work reliably.
 
-During an active Cast session, MihuraCast allows up to 45 seconds for a lost local address to return. If Android also drops the Cast route, the app looks for the same TV advertising the same title. It keeps the stream URL if the address stays the same. If the address changes, it verifies the original video URL with the receiver before reloading the video at its current position. Pressing Stop cancels recovery. Browser links expire immediately when the app detects a network address change.
+During Cast playback the phone periodically asks the TV for its actual status. After two missed replies, a lost Cast route or a network change, the sender allows up to 90 seconds to reconnect. If the Cast session fails, the app looks for the same receiver advertising the same title, even if the phone kept its IP address. It verifies the private video URL with the receiver before resuming. Healthy playback keeps the same URL. If the address changed, the phone reloads the stream at the last confirmed position and preserves pause, speed and subtitle settings.
+
+If the TV keeps reporting a stalled video, the app tries one reload after 45 seconds without progress. It leaves paused videos and other senders’ streams alone. **Stop** cancels recovery. If reconnection fails, reconnect the TV and tap **Resume at** or **Play from the start**. The resume point stays in memory while the video is selected. Browser links expire when the local address changes.
+
+While streaming, a foreground service keeps the CPU awake with a renewable, time-limited lock. A pause releases it after one minute. On Android 8–13, the service also requests a Wi-Fi performance lock during screen-off Cast playback on Wi-Fi. [Android 14 and newer](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_HIGH_PERF) limit this lock to screen-on use, so MihuraCast skips it on those versions. The app never switches saved networks or changes battery settings.
 
 ## Subtitles, rotation and speed
 
@@ -37,7 +57,7 @@ During an active Cast session, MihuraCast allows up to 45 seconds for a lost loc
 
 ## Other TVs
 
-Choose a video, tap **Use TV browser**, and open the displayed address in the TV’s browser. Use the TV remote for playback. The TV must support HTML5 video and the output codec. If the picture or audio fails, stop and try **Compatibility mode**.
+Choose **Use browser or player** and open the displayed address on another device. Use the **Video player** tab if the TV browser cannot load the page. If the picture or audio fails, stop sharing and try **Compatibility mode**. A link becomes invalid when you stop or switch to a different local address. You get a new link each time you share.
 
 The link uses unencrypted HTTP on the local network. Anyone who has the complete address and can reach the phone can watch that video. Stop sharing to revoke the link. Browser links also expire after 15 minutes without transfers. A device may still play bytes already buffered.
 
@@ -51,16 +71,16 @@ The video screen shows the original file’s average bitrate when the size and d
 
 | Source | What the phone does |
 | --- | --- |
-| High-bitrate 50–60 fps AVC or HEVC MP4 with AAC or no audio | Defaults to **Smooth playback**. Prepares a local H.264 SDR copy at up to 720p, preserving source frame timing and orientation. Choose 0° rotation and switch it off to play the original. |
+| High-bitrate 50–60 fps AVC or HEVC MP4 with mono or stereo AAC, or no audio | Normally selects **Smooth playback**. Prepares a local H.264 SDR copy at up to 720p, preserving source frame timing and orientation. Choose 0° rotation and **Standard** to play the original. |
 | Compatible MP4 or WebM | Serves the original bytes directly with independent readers for seeks. |
 | MKV, MOV or AVI with compatible tracks | Copies the tracks into a temporary MP4, preserving video quality. |
-| Compatible video with unsupported audio such as DTS or AC-3 | Copies the video and encodes the first audio track to AAC stereo. |
+| Compatible video with multichannel audio, DTS, AC-3 or other unsupported audio | Copies the video and encodes the first audio track to AAC stereo. |
 | Older video codecs such as MPEG-4 Part 2 in AVI | Uses Android MediaCodec to encode H.264 at up to 720p and 30 fps. |
-| Compatibility mode | Uses the standard H.264 conversion path for other sources. This trades quality and battery life for wider compatibility. |
+| Compatibility mode | Prepares a complete MP4 up to 720p and 30 fps with H.264 video and AAC stereo when audio is present, even for clips that also offer Smooth playback. |
 
-For supported high-frame-rate clips **Smooth playback** replaces the compatibility switch. It starts enabled at 24 Mbps and above. This threshold is a playback preference. The phone targets 8 Mbps of video, and actual output depends on the encoder and the scene. Android Media3 handles conversion and HDR tone mapping. Preparation uses battery and temporary space before playback starts. Switching off the option avoids that work on compatible originals. The app cannot add missing source frames or set the TV panel’s refresh rate.
+Tap **Change** under the playback controls to select a mode. **Standard** preserves compatible tracks. For supported high-frame-rate clips **Smooth playback** starts selected at 24 Mbps and above. The app also suggests a mode based on the [documented video limits](https://developers.google.com/cast/docs/media#video_codecs) of receivers reporting Chromecast, Nest Hub or Nest Hub Max. Model hints are approximate and you can override them. Unknown devices keep the regular file-based preference. In Smooth playback the phone targets 8 Mbps of video, and actual output depends on the encoder and the scene. Android Media3 handles conversion and HDR tone mapping. Preparation uses battery and temporary space before playback starts. Choosing Standard avoids that work on compatible originals. The app cannot add missing source frames or set the TV panel’s refresh rate.
 
-For Cast, conversion of clips with known duration normally produces a seekable HLS playlist. MihuraCast generates six-second segments on demand, prepares one ahead and retains up to three. For small rotated clips up to one minute, the app can prepare a temporary MP4 to reduce startup time. It falls back to segments if the storage check fails. Repackaging, audio-only conversion, browser conversion and videos with unknown duration that require conversion need space for a complete temporary MP4 before playback. Large movies can take time to prepare. Temporary files are removed at the end of a session and leftover sessions are cleaned up on the next launch.
+In Standard mode on Cast, video conversion of clips with known duration normally produces a seekable HLS playlist. MihuraCast generates six-second segments on demand, prepares one ahead and retains up to three. For small rotated clips up to one minute, the app can prepare a temporary MP4 to reduce startup time. It falls back to segments if the storage check fails. Compatibility mode, repackaging, audio-only conversion, browser conversion and videos with unknown duration that require conversion need space for a complete temporary MP4 before playback. Large movies can take time to prepare. Temporary files are removed at the end of a session and leftover sessions are cleaned up on the next launch.
 
 The sender uses the first non-cover video track and first audio track for conversions. Protected files, non-seekable cloud streams and audio track selection are outside this version. HEVC and newer WebM codecs depend on the receiver. The H.264 fallback depends on a working Android encoder.
 
@@ -73,9 +93,11 @@ Use JDK 17, Android SDK platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` o
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-The second command needs a connected Android device or emulator. The instrumentation tests insert and delete their own synthetic clips using MediaStore on Android 10 or later. The tests decode the resulting video and audio and exercise MP4, WebM, MKV with AAC and AC-3, and AVI with and without audio.
+For additional host checks, run `./gradlew -PplatformTests :app:testDebugUnitTest`. Robolectric downloads the Android runtimes for API levels 26, 30, 33 and 35 on first use. These tests cover the CPU lock, journal and HTML player without a phone or Google account. Run `node --test tests/tv-player.test.cjs` with Node.js 20 or later to exercise the TV remote handlers.
 
-The optimized preview APK is at `app/build/outputs/apk/preview/app-preview.apk`. It uses the local Android debug key for installation. The release target builds an unsigned APK for separate production signing. Run `./gradlew :app:assembleBeta` to build the unsigned beta (`dev.luma.cast.beta`). Keep signing keys outside the repo. To update an installed beta, sign the new APK with the same key and increment `versionCode`.
+The second command in the block needs a connected Android device or emulator. The instrumentation tests insert and delete their own synthetic clips using MediaStore on Android 10 or later. The tests decode the resulting video and audio and exercise MP4, WebM, MKV with AAC and AC-3, and AVI with and without audio.
+
+The optimized preview APK is at `app/build/outputs/apk/preview/app-preview.apk`. It uses the local Android debug key for installation. The release target builds an unsigned APK for separate production signing. Run `./gradlew :app:assembleAlpha` to build the unsigned alpha (`dev.luma.cast.alpha`). Keep signing keys outside the repository. To update an installed edition, sign the new APK with the same key and increment `versionCode`.
 
 ## Debug over USB on Windows
 
@@ -83,7 +105,7 @@ The optimized preview APK is at `app/build/outputs/apk/preview/app-preview.apk`.
 
 1. Enable **USB debugging** in the phone’s Developer options, connect a USB data cable, unlock the phone and authorize your PC. If Windows cannot see the phone, check the [Android USB setup guide](https://developer.android.com/studio/run/device).
 2. Open the project in Android Studio, select the **debug** build variant and your physical phone, then click **Debug**. To debug an already running instance, use [Attach Debugger to Android Process](https://developer.android.com/studio/debug) and select `dev.luma.cast.debug`.
-3. Keep the phone and TV on the same Wi-Fi. USB carries the debugging connection. With a split VPN such as Tailscale, Cast works when Android routes the selected TV directly over the local Wi-Fi or Ethernet subnet. The app never overrides VPN routing. Browser sharing requires a non-VPN connection.
+3. Keep the phone and TV on the same Wi-Fi. USB carries the debugging connection. With a split VPN such as Tailscale, Cast works when Android routes the selected TV directly over the local Wi-Fi or Ethernet subnet. The app never overrides VPN routing. Browser and direct-link sharing require a non-VPN connection.
 
 For a PowerShell session, run these commands from the repository root with JDK 17 on the path and `ANDROID_HOME` pointing to your Android SDK. Use the serial of the authorized USB phone listed as `device`.
 
@@ -106,11 +128,12 @@ Press Ctrl+C to end log capture. If the app restarts, look up its new process ID
 
 - The opt-in `CastPlaybackTest` uses the real Cast receiver and changes what is playing on it. Use an idle TV with a unique name and a synthetic MP4, MKV or AVI at least 45 seconds long. The default run pauses for one second, resumes, seeks near the end and returns to 12 seconds. Add `-e continuous true` to play the first 40 seconds without any control commands. Logcat tag `CastPlaybackTest` reports sender state, position, process CPU time and bytes sent. Check picture and sound at the TV too.
 - To test subtitles, rotation and speed, use a landscape clip with an embedded Spanish text track. Add `-e verifyOptions true -e rotation 90` to the instrument command below. The test checks the receiver’s dimensions, subtitle selection, speed changes and progress after seeking. Repeat with `-e rotation 0` for the original orientation. Add `-e continuous true` to watch the picture and subtitles for about 40 seconds at normal speed.
-- For a screen-off test use a clip at least 90 seconds long and add `-e screenOff true`. Lock the phone within 25 seconds of `ready-to-lock` in Logcat. Leave the screen off until the test finishes. It checks that the receiver advances for 45 seconds and confirms a backward seek to 12 seconds with fresh Cast status requests.
+- For a screen-off test use a clip at least 90 seconds long and add `-e screenOff true`. For a six-minute test, add `-e screenOffSeconds 360` and use a clip at least 405 seconds long. Lock the phone within 25 seconds of `ready-to-lock` in Logcat. Leave the screen off until the test finishes. The test checks receiver progress with fresh Cast status requests and confirms a backward seek to 12 seconds. The default interval is 45 seconds.
+- Filter Logcat with `adb logcat -v threadtime -s MihuraCast:I CastPlaybackTest:I` to correlate screen events, Cast status codes, the last receiver timestamp, time since the last HTTP transfer, reconnect attempts and the final outcome. These diagnostics omit filenames, private links and Wi-Fi names. Debug builds keep the last 24 Cast events in private storage. To read them after an interruption, run `adb shell run-as dev.luma.cast.debug cat no_backup/cast-events.log`. Alpha builds do not save this journal.
 - To test a temporary Wi-Fi interruption use `-e reconnect true`. At `ready-to-reconnect`, briefly turn Wi-Fi off for at least five seconds and reconnect to the same network. The test checks the receiver identity, title, position and seek result. It also checks that the stream URL stays the same unless the phone changes address. Use USB debugging because the phone will briefly lose Wi-Fi.
 - To verify the encoder without contacting a receiver, stage a synthetic high-bitrate 50 or 60 fps MP4 with AAC audio. Run `CastPlaybackTest` with `-e verifySmooth true -e castSample sample.mp4` and omit `castReceiver`. This compares all video timestamps, frame count, display rotation, audio and video duration, dimensions, and file size.
 - To stress direct Cast playback, use `-e bitrateTest true` with an MP4 that can play directly and lasts at least 20 seconds. This mode bypasses **Smooth playback**. Capture `adb logcat -s CastBitrate:I` on a second terminal. The log includes average file bitrate, startup time, receiver resolution, clock drift, rebuffering, app traffic and CPU time. The test fails on a rebuffer after playback starts, a second of accumulated lag or an incomplete run. Check motion and audio at the TV because the receiver clock cannot measure displayed frames or audio sync.
-- To compare Wi-Fi bands, repeat the same clips on each network, check the phone’s frequency before and after each run and allow room for bitrate peaks. Measure longer clips near the limit. Keep enough free space for both the staged file and the temporary MediaStore copy. When replaying the same clip manually, turn off **Smooth playback** to send the original video.
+- To compare Wi-Fi bands, repeat the same clips on each network, check the phone’s frequency before and after each run and allow room for bitrate peaks. Measure longer clips near the limit. Keep enough free space for both the staged file and the temporary MediaStore copy. When replaying the same clip manually, choose **Standard** to send the original video.
 - On Android 10 or newer, after installing the debug APK as above, run the following from PowerShell. Replace the example TV name and use a test clip named `sync.mp4`. The test creates and removes its own pending MediaStore entry. The file staged in the debug app’s cache can be reused for another run.
 
 ```powershell
@@ -132,7 +155,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Test clip transfer failed' }
 - Start with H.264/AAC MP4. Seek near the end, pause, lock the phone and resume.
 - Check a full-length MKV for audio sync and preparation time. Try an AVI and seek beyond the first few segments.
 - Stop from the phone notification and verify the TV can no longer fetch the video. Reconnect after a Wi-Fi interruption.
-- Record the TV model, phone model, codec, resolution and time to the first frame for each test. Emulator checks cannot establish physical Cast behavior or performance.
+- Try a browser with autoplay blocked, then a network player. Check that changing the position in one player leaves the other player alone. Stop sharing and verify that new requests fail.
+- Compare Standard and Compatibility mode on the same file. Include Smooth playback for eligible clips.
+- Record the TV model, phone model, codec, resolution and time to the first frame for each test. Include the Android version, connection method and the last action before any interruption. Leave out personal filenames, Wi-Fi names and private stream URLs.
 
 ## Implementation
 

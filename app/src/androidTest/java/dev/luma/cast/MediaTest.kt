@@ -47,11 +47,12 @@ class MediaTest {
     }
 
     private suspend fun prepare(video: Video, destination: Destination, options: PlaybackOptions = PlaybackOptions(),
+                                profile: Profile = Profile.STANDARD,
                                 action: suspend (MediaStream) -> Unit) {
         val root = File(context.cacheDir, "test-${java.util.UUID.randomUUID()}").apply { check(mkdirs()) }
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
-            val stream = MediaStream.prepare(context, video, video.playbackMode(destination, false, options.rotation),
+            val stream = MediaStream.prepare(context, video, video.playbackMode(destination, profile, options.rotation),
                 destination, root, scope, options) {}
             action(stream)
         } finally {
@@ -75,9 +76,23 @@ class MediaTest {
         }
     }
 
+    @Test fun compatibilityCreatesSeekableMp4ForBothDestinations() = runBlocking {
+        sample("avi") { video ->
+            assertEquals(1, video.audioChannels)
+            for (destination in Destination.entries) prepare(video, destination, profile = Profile.COMPATIBLE) { stream ->
+                assertEquals("movie.mp4", stream.path)
+                assertEquals("video/mp4", stream.mime)
+                val bytes = stream.resource(stream.path)!!.open(0).use { it.readBytes() }
+                val boxes = bytes.toString(Charsets.ISO_8859_1)
+                assertTrue(boxes.indexOf("moov") in 0 until boxes.indexOf("mdat"))
+                assertDecodes(bytes, "mp4")
+            }
+        }
+    }
+
     @Test fun directAndRemux() = runBlocking {
         for (ext in listOf("mp4", "mkv")) sample(ext) { video ->
-            assertEquals(if (ext == "mp4") Mode.MP4 else Mode.REMUX, video.playbackMode(Destination.CAST, false))
+            assertEquals(if (ext == "mp4") Mode.MP4 else Mode.REMUX, video.playbackMode(Destination.CAST, Profile.STANDARD))
             prepare(video, Destination.CAST) { stream ->
                 val movie = checkNotNull(stream.resource(stream.path))
                 val bytes = movie.open(0).use { it.readBytes() }
@@ -94,7 +109,7 @@ class MediaTest {
     @Test fun aviToHls() = runBlocking {
         sample("avi") { video ->
             assertNotNull(VideoReader(context).thumbnail(video.uri, 240))
-            assertEquals(Mode.TRANSCODE, video.playbackMode(Destination.CAST, false))
+            assertEquals(Mode.TRANSCODE, video.playbackMode(Destination.CAST, Profile.STANDARD))
             prepare(video, Destination.CAST) { stream ->
                 val playlist = stream.resource(stream.path)!!.open(0).bufferedReader().use { it.readText() }
                 assertTrue(playlist.contains("1.ts"))
@@ -112,7 +127,7 @@ class MediaTest {
 
     @Test fun webmAndUnsupportedAudio() = runBlocking {
         sample("webm") { video ->
-            assertEquals(Mode.WEBM, video.playbackMode(Destination.CAST, false))
+            assertEquals(Mode.WEBM, video.playbackMode(Destination.CAST, Profile.STANDARD))
             prepare(video, Destination.CAST) { stream ->
                 assertEquals("video/webm", stream.mime)
                 val bytes = stream.resource(stream.path)!!.open(0).use { it.readBytes() }
@@ -120,7 +135,7 @@ class MediaTest {
             }
         }
         sample("mkv", "ac3") { video ->
-            assertEquals(Mode.AUDIO, video.playbackMode(Destination.CAST, false))
+            assertEquals(Mode.AUDIO, video.playbackMode(Destination.CAST, Profile.STANDARD))
             prepare(video, Destination.CAST) { stream ->
                 val bytes = stream.resource(stream.path)!!.open(0).use { it.readBytes() }
                 assertDecodes(bytes, "mp4")

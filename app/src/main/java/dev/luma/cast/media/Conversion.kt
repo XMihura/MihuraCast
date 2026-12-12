@@ -22,15 +22,23 @@ internal class Conversion(private val context: Context, private val video: Video
     // Choosing AVC by MIME alone can start an encoder which then rejects the first
     // frame (e.g. Qualcomm's 128px minimum height). Resolve once for the whole movie.
     private val encoder by lazy {
-        val (width, height) = video.encodingSize(rotation) ?: return@lazy null
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        video.encoderSizes(rotation).firstNotNullOfOrNull { size ->
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.first, size.second)
+            try {
+                codecs.findEncoderForFormat(format)?.let { it to size }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
     }
 
     suspend fun mp4(mode: Mode, output: File, progress: (Float) -> Unit) = safAccess.withLock {
-        val estimate = if (mode == Mode.TRANSCODE) video.durationMs * 550 else video.size
+        val encode = mode == Mode.TRANSCODE || mode == Mode.COMPATIBLE
+        val estimate = if (encode && video.durationMs > 0) video.durationMs * 550 else video.size
         if (StatFs(output.parent!!).availableBytes < estimate + 32L * 1024 * 1024) throw InsufficientSpace()
-        val args = input() + tracks(mode) + listOf("-f", "mp4", output.path)
+        // Put the MP4 index before the video for receivers that don't seek to the end on startup.
+        val args = input() + tracks(mode) + listOf("-movflags", "+faststart", "-f", "mp4", output.path)
         execute(args, progress)
     }
 
@@ -56,10 +64,14 @@ internal class Conversion(private val context: Context, private val video: Video
 
     private fun tracks(mode: Mode): List<String> = buildList {
         addAll(listOf("-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1"))
-        if (mode == Mode.TRANSCODE) {
-            val (w, h) = checkNotNull(video.encodingSize(rotation))
+        if (mode == Mode.TRANSCODE || mode == Mode.COMPATIBLE) {
+            val original = checkNotNull(video.encodingSize(rotation))
+            val frame = encoder?.second ?: original
+            val (w, h) = frame
             // Scale before transposing to keep the rotation buffer small, even for a 4K source.
             val size = if (rotation % 180 == 0) "$w:$h" else "$h:$w"
+            val scale = if (frame == original) "scale=$size" else
+                "scale=$size:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=$size:(ow-iw)/2:(oh-ih)/2"
             val turn = when (rotation) {
                 90 -> ",transpose=clock"
                 180 -> ",hflip,vflip"
@@ -67,13 +79,13 @@ internal class Conversion(private val context: Context, private val video: Video
                 else -> ""
             }
             addAll(listOf(
-                "-vf", "scale=$size$turn,setsar=1,format=nv12",
+                "-vf", "$scale$turn,setsar=1,format=nv12",
                 "-c:v", "h264_mediacodec", "-b:v", "3500k", "-g", "60", "-bf", "0",
                 // Keep in-band parameter sets. Some MediaCodec encoders otherwise emit
                 // zero video packets for MP4 while still returning a successful status.
                 "-fpsmax", "30", "-flags:v", "-global_header"
             ))
-            encoder?.let { addAll(listOf("-codec_name:v", it)) }
+            encoder?.let { addAll(listOf("-codec_name:v", it.first)) }
         } else {
             addAll(listOf("-c:v", "copy"))
             if (video.videoCodec == "hevc") addAll(listOf("-tag:v", "hvc1"))

@@ -10,6 +10,8 @@ import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import dev.luma.cast.media.MediaStream
 import dev.luma.cast.media.CAPTION_FILE
 import dev.luma.cast.media.PlaybackOptions
+import dev.luma.cast.media.Receiver
+import dev.luma.cast.media.receiverType
 import dev.luma.cast.media.Video
 import java.net.Inet4Address
 import kotlinx.coroutines.CompletableDeferred
@@ -31,8 +33,9 @@ enum class Link { INITIALIZING, UNAVAILABLE, READY, CONNECTING, CONNECTED, RECON
 
 interface CastEvents {
     val recovering: Boolean
-    fun connection(link: Link, name: String? = null, failed: Boolean = false)
-    fun playback(phase: Phase)
+    fun diagnostic(event: CastEvent, code: Int? = null)
+    fun connection(link: Link, name: String? = null, failed: Boolean = false, receiver: Receiver = Receiver.OTHER)
+    fun playback(phase: Phase, positionMs: Long)
     fun position(ms: Long, durationMs: Long)
     fun ended(error: Boolean)
 }
@@ -45,7 +48,9 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     private var framework: CastContext? = null
     private var device: CastDevice? = null
     private var lostRoute = false
-    private var triedRejoin = false
+    private var owner: CastDevice? = null
+    private var rejoinAttempts = 0
+    private var generation = 0L
     private var currentUrl: String? = null
     private var playingOurVideo = false
 
@@ -70,22 +75,40 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         if (ownsMedia()) events.position(position, duration)
     }
 
+    private fun MediaStatus.report(): CastReport? {
+        val phase = when (playerState) {
+            MediaStatus.PLAYER_STATE_PLAYING -> Phase.PLAYING
+            MediaStatus.PLAYER_STATE_PAUSED -> Phase.PAUSED
+            MediaStatus.PLAYER_STATE_BUFFERING, MediaStatus.PLAYER_STATE_LOADING -> Phase.BUFFERING
+            else -> return null
+        }
+        return CastReport(phase, streamPosition)
+    }
+
     private val status = object : RemoteMediaClient.Callback() {
         override fun onStatusUpdated() {
             if (currentUrl == null) return
             val media = client?.mediaStatus
             if (media == null || !ownsMedia()) {
-                // Another sender took over. Do not stop their playback.
-                if (playingOurVideo) events.ended(media?.idleReason == MediaStatus.IDLE_REASON_ERROR)
+                // A receiver can briefly report no metadata on resume. Wait for a fresh status.
+                if (playingOurVideo && !client?.mediaInfo?.contentId.isNullOrEmpty() && !ownsMedia()) {
+                    Log.i(TAG, "Cast content replaced")
+                    events.ended(false)
+                } else if (playingOurVideo && media?.playerState == MediaStatus.PLAYER_STATE_IDLE &&
+                    media.idleReason != MediaStatus.IDLE_REASON_NONE) {
+                    events.ended(media.idleReason == MediaStatus.IDLE_REASON_ERROR)
+                }
                 return
             }
-            playingOurVideo = true
-            when (media.playerState) {
-                MediaStatus.PLAYER_STATE_PLAYING -> events.playback(Phase.PLAYING)
-                MediaStatus.PLAYER_STATE_PAUSED -> events.playback(Phase.PAUSED)
-                MediaStatus.PLAYER_STATE_BUFFERING, MediaStatus.PLAYER_STATE_LOADING ->
-                    events.playback(Phase.BUFFERING)
-                MediaStatus.PLAYER_STATE_IDLE -> when (media.idleReason) {
+            val report = media.report()
+            if (report != null) {
+                playingOurVideo = true
+                events.playback(report.phase, report.positionMs)
+            } else if (media.playerState == MediaStatus.PLAYER_STATE_IDLE) {
+                // The previous LOAD may be cancelled while the same URL is being retried.
+                if (!playingOurVideo && media.idleReason == MediaStatus.IDLE_REASON_INTERRUPTED) return
+                Log.i(TAG, "Cast idle reason=${media.idleReason} positionMs=${media.streamPosition}")
+                when (media.idleReason) {
                     MediaStatus.IDLE_REASON_ERROR -> events.ended(true)
                     MediaStatus.IDLE_REASON_FINISHED, MediaStatus.IDLE_REASON_CANCELED,
                     MediaStatus.IDLE_REASON_INTERRUPTED -> events.ended(false)
@@ -94,21 +117,39 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         }
     }
 
-    private fun ownsMedia() = currentUrl != null && client?.mediaInfo?.contentId == currentUrl
+    private fun ownsMedia() = currentUrl != null && client?.mediaInfo?.contentId == currentUrl &&
+        device?.let { owner?.isSameDevice(it) } == true
 
     // CONNECTED may be stale during a Wi-Fi handover. Only reload if the receiver
     // answers a fresh request and is still playing our private URL.
-    suspend fun confirmPlayback(): Boolean {
-        val remote = client ?: return false
-        val url = currentUrl ?: return false
-        val reply = CompletableDeferred<Boolean>()
+    internal suspend fun confirmPlayback(): CastReport? {
+        val remote = client ?: return null
+        if (currentUrl == null) return null
+        val request = generation
+        val reply = CompletableDeferred<Int>()
         try {
-            remote.requestStatus().setResultCallback { reply.complete(it.status.isSuccess) }
+            remote.requestStatus().setResultCallback { reply.complete(it.status.statusCode) }
         } catch (_: IllegalStateException) {
-            return false // The SDK detached the client before delivering its session callback.
+            Log.w(TAG, "Cast status unavailable, client detached")
+            return null
         }
-        return withTimeoutOrNull(4_000) { reply.await() } == true &&
-            client === remote && currentUrl == url && canResume()
+        val result = withTimeoutOrNull(6_000) { reply.await() }
+        if (request != generation || client !== remote) return null
+        if (result != CastStatusCodes.SUCCESS) {
+            events.diagnostic(if (result == null) CastEvent.STATUS_TIMEOUT else CastEvent.STATUS_FAILED, result)
+            return null
+        }
+        if (!ownsMedia()) {
+            if (!remote.mediaInfo?.contentId.isNullOrEmpty() && playingOurVideo) {
+                Log.i(TAG, "Cast status belongs to another stream")
+                events.ended(false)
+            }
+            return null
+        }
+        val report = remote.mediaStatus?.report() ?: return null
+        playingOurVideo = true
+        rejoinAttempts = 0
+        return report
     }
 
     fun canResume() = ownsMedia() && when (client?.mediaStatus?.playerState) {
@@ -117,10 +158,10 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         else -> false
     }
 
-    fun load(video: Video, stream: MediaStream, baseUrl: String, options: PlaybackOptions, resume: Boolean = false) {
+    internal fun load(video: Video, stream: MediaStream, baseUrl: String, options: PlaybackOptions, point: ResumePoint) {
         val remote = checkNotNull(client)
-        val position = if (resume) remote.approximateStreamPosition.coerceAtLeast(0) else 0L
-        val autoplay = !resume || !remote.isPaused
+        val request = ++generation
+        if (currentUrl == null) owner = checkNotNull(device)
         val url = "$baseUrl/${stream.path}"
         currentUrl = url
         playingOurVideo = false
@@ -147,15 +188,15 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
             info.setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
         }
         val load = MediaLoadRequestData.Builder().setMediaInfo(info.build())
-            .setCurrentTime(position).setAutoplay(autoplay).setPlaybackRate(options.speed)
+            .setCurrentTime(point.positionMs).setAutoplay(!point.paused).setPlaybackRate(options.speed)
         if (track != null) load.setActiveTrackIds(activeTracks(options.showCaptions))
         remote.load(load.build())
             .setResultCallback { result ->
-                if (currentUrl == url && client === remote) {
+                if (generation == request && currentUrl == url && client === remote) {
                     if (result.status.isSuccess) {
                         status.onStatusUpdated()
                     } else {
-                        Log.w(TAG, "Cast load failed, status=${result.status.statusCode}")
+                        events.diagnostic(CastEvent.LOAD_FAILED, result.status.statusCode)
                         events.ended(true)
                     }
                 }
@@ -184,11 +225,11 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         send: (RemoteMediaClient) -> com.google.android.gms.common.api.PendingResult<RemoteMediaClient.MediaChannelResult>
     ) {
         val remote = client
-        val url = currentUrl
+        val request = generation
         if (remote == null || !ownsMedia()) return done(false)
         try {
             send(remote).setResultCallback { result ->
-                if (client === remote && currentUrl == url && ownsMedia()) done(result.status.isSuccess)
+                if (client === remote && generation == request && ownsMedia()) done(result.status.isSuccess)
             }
         } catch (_: IllegalStateException) {
             done(false)
@@ -197,14 +238,17 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
 
     fun release(stop: Boolean) {
         val shouldStop = stop && ownsMedia()
+        generation++
         currentUrl = null
+        owner = null
         playingOurVideo = false
-        triedRejoin = false
+        rejoinAttempts = 0
         if (shouldStop) runCatching { client?.stop() }
         if (lostRoute) disconnected(false)
     }
 
     private fun attach(next: RemoteMediaClient?) {
+        generation++
         client?.unregisterCallback(status)
         client?.removeProgressListener(progress)
         client = next
@@ -213,12 +257,18 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     }
 
     private fun connected(session: CastSession) {
+        if (owner != null && session.castDevice?.let { owner?.isSameDevice(it) } != true) {
+            Log.i(TAG, "Cast receiver changed, leaving new session untouched")
+            events.ended(false)
+        }
         lostRoute = false
-        triedRejoin = false
         device = session.castDevice
         receiverAddress = session.castDevice?.inetAddress as? Inet4Address
         attach(session.remoteMediaClient)
-        events.connection(Link.CONNECTED, session.castDevice?.friendlyName)
+        val target = session.castDevice
+        val type = receiverType(target?.modelName, target?.hasCapability(CastDevice.CAPABILITY_AUDIO_OUT) == true,
+            target?.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT) == true)
+        events.connection(Link.CONNECTED, target?.friendlyName, receiver = type)
         // Resumed sessions may not have received their first status yet.
         if (client?.mediaStatus != null) status.onStatusUpdated()
     }
@@ -232,7 +282,7 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     }
 
     private fun routeLost() {
-        if (!playingOurVideo || device == null || receiverAddress == null || triedRejoin) {
+        if (!playingOurVideo || owner == null || rejoinAttempts >= MAX_REJOINS) {
             disconnected(true)
             return
         }
@@ -243,9 +293,13 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
 
     /** The TV may still be playing buffered media while the SDK has lost its route. */
     suspend fun rejoin(context: Context, title: String) {
-        val target = device ?: return
-        if (!lostRoute) return
+        val target = owner ?: return
+        if (!lostRoute || rejoinAttempts >= MAX_REJOINS) return
+        delay(1_000L shl rejoinAttempts)
         val router = MediaRouter.getInstance(context)
+        // Do not actively scan while the SDK still has a selected route.
+        while (lostRoute && !router.selectedRoute.isDefault) delay(1_000)
+        if (!lostRoute) return
         val selector = MediaRouteSelector.Builder().addControlCategory(CastMediaControlIntent.categoryForCast(
             CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)).build()
         val callback = object : MediaRouter.Callback() {}
@@ -263,8 +317,8 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
                         advertisesTitle(it.description, title)
                 }
                 if (route != null) {
-                    Log.i(TAG, "Rejoining the receiver still advertising our video")
-                    triedRejoin = true
+                    rejoinAttempts++
+                    events.diagnostic(CastEvent.REJOIN, rejoinAttempts)
                     route.select()
                     return
                 }
@@ -282,15 +336,16 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     override fun onSessionStarted(session: CastSession, sessionId: String) = connected(session)
     override fun onSessionStartFailed(session: CastSession, error: Int) {
         Log.w(TAG, "Cast connection failed, status=$error")
-        if (events.recovering) routeLost() else disconnected(true)
+        if (events.recovering && owner != null) routeLost() else disconnected(true)
     }
     override fun onSessionEnding(session: CastSession) = Unit
     override fun onSessionEnded(session: CastSession, error: Int) {
         val reason = framework?.getCastReasonCodeForCastStatusCode(error)
         Log.i(TAG, "Cast session ended, status=$error reason=$reason")
+        events.diagnostic(CastEvent.SESSION_END, error)
         if (error != 0 &&
             (reason == CastReasonCodes.NETWORK_ERROR || reason == CastReasonCodes.CAST_SOCKET_ERROR ||
-                reason == CastReasonCodes.CASTING_ROUTE_CHANGED)
+                (reason == CastReasonCodes.CASTING_ROUTE_CHANGED && events.recovering))
         ) {
             routeLost()
         } else {
@@ -300,16 +355,19 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     override fun onSessionResuming(session: CastSession, id: String) = events.connection(Link.RECONNECTING)
     override fun onSessionResumed(session: CastSession, suspended: Boolean) = connected(session)
     override fun onSessionResumeFailed(session: CastSession, error: Int) {
-        Log.w(TAG, "Cast reconnection failed, status=$error")
-        if (events.recovering) routeLost() else disconnected(true)
+        events.diagnostic(CastEvent.RESUME_FAILED, error)
+        if (playingOurVideo) routeLost() else disconnected(true)
     }
     override fun onSessionSuspended(session: CastSession, reason: Int) {
+        events.diagnostic(CastEvent.SUSPENDED, reason)
         attach(null)
+        lostRoute = playingOurVideo && owner != null
         events.connection(Link.RECONNECTING)
     }
 
     private companion object {
         const val TAG = "MihuraCast"
+        const val MAX_REJOINS = 3
         const val TEXT_TRACK = 1L
     }
 }

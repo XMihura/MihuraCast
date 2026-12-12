@@ -56,7 +56,7 @@ fun MihuraCastScreen(controller: Controller, choose: () -> Unit, notify: () -> U
                             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            state.problem?.let { Warning(it, controller::dismissProblem) }
+                            state.problem?.let { Warning(it, state, controller::dismissProblem) }
                             when {
                                 state.phase == Phase.READING -> {
                                     Spacer(Modifier.height(130.dp))
@@ -231,8 +231,12 @@ internal fun Section(page: String, label: Int, color: Color, modifier: Modifier 
 }
 
 @Composable
-private fun Warning(problem: Problem, dismiss: () -> Unit) {
-    val message = when (problem) {
+private fun Warning(problem: Problem, state: PlayerState, dismiss: () -> Unit) {
+    val interrupted = state.resumeFromMs != null && (problem == Problem.CONNECTION ||
+        problem == Problem.RECEIVER || problem == Problem.NETWORK_CHANGED)
+    val message = if (interrupted) {
+        if (state.link == Link.CONNECTED) R.string.interrupted else R.string.interrupted_reconnect
+    } else when (problem) {
         Problem.OPEN -> R.string.error_open
         Problem.CONNECTION -> R.string.error_connection
         Problem.NETWORK -> R.string.error_network

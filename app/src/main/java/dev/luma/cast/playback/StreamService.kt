@@ -2,7 +2,7 @@ package dev.luma.cast.playback
 
 import android.app.*
 import android.content.Intent
-import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.luma.cast.MainActivity
 import dev.luma.cast.R
@@ -10,7 +10,7 @@ import dev.luma.cast.R
 /** Keeps the local endpoint available when the sender screen is turned off. */
 class StreamService : Service() {
     private val controller get() = (application as MihuraCastApp).controller
-    private var wake: PowerManager.WakeLock? = null
+    private var power: StreamPower? = null
     private var session = -1
 
     override fun onBind(intent: Intent?) = null
@@ -22,6 +22,7 @@ class StreamService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == STOP) {
+            Log.i("MihuraCast", "Stop requested from notification")
             controller.stop()
             return START_NOT_STICKY
         }
@@ -49,18 +50,20 @@ class StreamService : Service() {
             .addAction(0, getString(R.string.stop), stop)
             .build()
         startForeground(42, notification)
-        if (wake == null) {
-            wake = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${getString(R.string.app_name)}:Stream")
-                .apply { acquire(6 * 60 * 60 * 1000L) }
+        if (power == null) {
+            power = StreamPower(this) { controller.diagnostic(CastEvent.SCREEN) }
+                .also { it.start(controller.states) }
         }
         controller.serve(id)
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        wake?.takeIf { it.isHeld }?.release()
-        if (controller.isCurrent(session)) controller.stop(Problem.CONNECTION)
+        power?.close()
+        if (controller.isCurrent(session)) {
+            controller.diagnostic(CastEvent.SERVICE_LOST)
+            controller.stop(Problem.CONNECTION, stopReceiver = false)
+        }
         super.onDestroy()
     }
 

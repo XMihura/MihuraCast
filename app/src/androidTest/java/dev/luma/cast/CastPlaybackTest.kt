@@ -22,6 +22,7 @@ import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
 import dev.luma.cast.media.Destination
+import dev.luma.cast.media.Profile
 import dev.luma.cast.media.Mode
 import dev.luma.cast.media.VideoReader
 import dev.luma.cast.media.playbackMode
@@ -39,6 +40,9 @@ import org.junit.Test
 class CastPlaybackTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as MihuraCastApp
     private val args = InstrumentationRegistry.getArguments()
+    private val screenOffSeconds by lazy {
+        (args.getString("screenOffSeconds") ?: "45").toInt().also { require(it in 10..3600) }
+    }
 
     @Test fun playOnReceiver() {
         val receiver = args.getString("castReceiver").orEmpty()
@@ -74,7 +78,8 @@ class CastPlaybackTest {
                     val minimum = if (bitrateTest) 20_000 else 45_000
                     check(clip.duration >= minimum) { "Use a test clip at least ${minimum / 1000} seconds long" }
                     if (args.getString("screenOff") == "true") {
-                        check(clip.duration >= 90_000) { "Use a 90-second or longer clip for screen-off playback" }
+                        val required = screenOffSeconds + 45
+                        check(clip.duration >= required * 1_000L) { "Use a clip of at least $required seconds" }
                     }
                     connect(controller, receiver)
                     check(controller.states.value.video == clip.video) { "Test video changed while connecting" }
@@ -210,7 +215,7 @@ class CastPlaybackTest {
         await { !it.loadingCaptions && it.options.captions != null }
         setRotation(degrees)
         setSpeed(if (continuous) 1.0 else 1.25)
-        start(Destination.CAST, compatibility = false)
+        start(Destination.CAST, profile = Profile.STANDARD)
         await { it.position >= 1_000 && it.phase == Phase.PLAYING }
         val framework = CompletableDeferred<CastContext>()
         CastContext.getSharedInstance(app, Dispatchers.IO.asExecutor())
@@ -340,7 +345,7 @@ class CastPlaybackTest {
             mark("ready-to-reconnect")
             controller.await(20_000) { it.recovering || it.link == Link.RECONNECTING }
             mark("interrupted")
-            controller.await {
+            controller.await(110_000) {
                 check(it.active) { "Cast session ended during Wi-Fi interruption" }
                 !it.recovering && it.link == Link.CONNECTED && it.phase == Phase.PLAYING && it.position > before
             }
@@ -360,9 +365,11 @@ class CastPlaybackTest {
         mark("ready-to-lock")
         withTimeout(25_000) { while (power.isInteractive) delay(200) }
         val start = tvPosition()
-        mark("screen-off")
+        mark("screen-off target=${screenOffSeconds}s")
+        val startTime = SystemClock.elapsedRealtime()
         var reconnecting = false
-        repeat(45) {
+        var nextMinute = 60
+        while (SystemClock.elapsedRealtime() - startTime < screenOffSeconds * 1_000L) {
             delay(1_000)
             check(!power.isInteractive) { "Screen woke up during the test" }
             val s = controller.states.value
@@ -372,9 +379,15 @@ class CastPlaybackTest {
             val interrupted = s.link != Link.CONNECTED || s.phase != Phase.PLAYING || s.recovering
             if (interrupted != reconnecting) mark(if (interrupted) "screen-off-waiting" else "screen-off-resumed")
             reconnecting = interrupted
+            if (SystemClock.elapsedRealtime() - startTime >= nextMinute * 1_000L) {
+                mark("screen-off-${nextMinute}s")
+                nextMinute += 60
+            }
         }
         val end = tvPosition()
-        check(end - start >= 42_000) { "TV only advanced ${end - start}ms in 45 seconds" }
+        check(end - start >= screenOffSeconds * 1_000L - 3_000) {
+            "TV only advanced ${end - start}ms in $screenOffSeconds seconds"
+        }
         mark("screen-off-tv-${start}-to-${end}ms")
         controller.seek(12_000)
         controller.await(15_000) { it.phase == Phase.PLAYING && it.position in 14_000..19_000 }

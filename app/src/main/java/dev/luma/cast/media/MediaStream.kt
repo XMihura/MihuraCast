@@ -31,6 +31,7 @@ class MediaStream(
                 MediaStream(path, mime) { name ->
                     if (name == CAPTION_FILE) options.captions?.resource else open(name)
                 }
+            // Explicit compatibility uses a self-contained MP4 even for receivers without HLS support.
             if (mode == Mode.TRANSCODE && destination == Destination.CAST && video.durationMs > 0) {
                 if (video.preferRotatedFile(options.rotation)) {
                     val file = File(cache, "movie.mp4")
@@ -79,22 +80,21 @@ class MediaStream(
                 val selected = if (options.speed == rate) " selected" else ""
                 """<option value="$rate"$selected>${rate}×</option>"""
             }
+            val controls = context.assets.open("tv-player.js").bufferedReader().use { it.readText() }
             val html = """
                 <!doctype html><html><head><meta charset="utf-8"><title>$appName</title>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <style>body{margin:0;background:#070914}video{width:100%;height:100vh}
-                select{position:fixed;top:3%;right:3%;padding:.4em;background:#070914;color:#ffec5e;
-                border:1px solid currentColor;font:18px monospace}select:focus{opacity:1}</style>
-                </head><body><video controls autoplay autofocus src="./$path">$track</video>
-                <select aria-label="${context.getString(R.string.speed)}">$speeds</select>
-                <script>
-                var v=document.querySelector('video'),s=document.querySelector('select');
-                function speed(){v.defaultPlaybackRate=v.playbackRate=Number(s.value)}
-                s.onchange=speed;v.onloadedmetadata=speed;speed();
-                v.onplaying=function(){s.style.opacity=0};
-                v.onpause=s.onfocus=s.onmousemove=function(){s.style.opacity=1};
-                s.onblur=function(){if(!v.paused)s.style.opacity=0};
-                </script></body></html>
+                <style>html,body{margin:0;background:#070914;height:100%}video{width:100%;height:100%;display:block}
+                select,button,p{position:fixed;padding:.6em;background:#070914;color:#ffec5e;
+                border:1px solid currentColor;font:20px monospace}select{top:4%;right:4%}
+                button,p{display:none;top:36%;left:10%;width:80%;box-sizing:border-box;text-align:center}
+                a{color:#6ff}select:focus,button:focus,a:focus{outline:3px solid #6ff}</style>
+                </head><body><video id="movie" controls autoplay autofocus playsinline tabindex="0" src="./$path">$track</video>
+                <button id="start">${context.getString(R.string.web_start)}</button>
+                <p id="failure" role="alert">${context.getString(R.string.web_unsupported)}
+                <br><a href="./$path">${context.getString(R.string.web_open)}</a></p>
+                <select id="rate" aria-label="${context.getString(R.string.speed)}">$speeds</select>
+                <script>$controls</script></body></html>
             """.trimIndent()
             return Resource.bytes("text/html; charset=utf-8", html.toByteArray())
         }

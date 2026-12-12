@@ -48,7 +48,7 @@ class VideoReader(private val context: Context) {
             val input = FFmpegKitConfig.getSafParameterForRead(context, uri)
             val args = listOf(
                 "-v", "error", "-of", "json", "-show_entries",
-                "format=format_name,duration:stream=index,codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate" +
+                "format=format_name,duration:stream=index,codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,channels" +
                     ":stream_disposition=attached_pic:stream_tags=language,title:stream_side_data=rotation"
             ) + inputOptions + listOf("-i", input)
             val session = MediaInformationSession.create(args.toTypedArray())
@@ -79,7 +79,7 @@ class VideoReader(private val context: Context) {
             uri.toString(), name, size, (duration * 1000).roundToLong(),
             video.width?.toInt() ?: 0, video.height?.toInt() ?: 0,
             info.format.orEmpty(), video.codec.orEmpty(), audio?.codec, video.format.orEmpty(), fps,
-            tracks, text.size > tracks.size, swapsAxes
+            tracks, text.size > tracks.size, swapsAxes, audio?.allProperties?.optInt("channels") ?: 0
         )
     }
 

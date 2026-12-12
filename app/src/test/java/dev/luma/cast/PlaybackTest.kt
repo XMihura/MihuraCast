@@ -13,28 +13,28 @@ class PlaybackTest {
     )
 
     @Test fun compatibleTracksPreferDirectStreaming() {
-        assertEquals(MP4, mp4.playbackMode(CAST, false))
-        assertEquals(MP4, mp4.copy(audioCodec = null).playbackMode(BROWSER, false))
+        assertEquals(MP4, mp4.playbackMode(CAST, Profile.STANDARD))
+        assertEquals(MP4, mp4.copy(audioCodec = null).playbackMode(BROWSER, Profile.STANDARD))
         val webm = mp4.copy(name = "clip.webm", format = "matroska,webm", videoCodec = "vp9", audioCodec = "opus")
-        assertEquals(WEBM, webm.playbackMode(CAST, false))
-        assertEquals(TRANSCODE, webm.playbackMode(CAST, true))
+        assertEquals(WEBM, webm.playbackMode(CAST, Profile.STANDARD))
+        assertEquals(COMPATIBLE, webm.playbackMode(CAST, Profile.COMPATIBLE))
     }
 
     @Test fun keepCompatibleVideoWhenPossible() {
         val mkv = mp4.copy(name = "Movie.mkv", format = "matroska,webm")
-        assertEquals(REMUX, mkv.playbackMode(CAST, false))
-        assertEquals(AUDIO, mkv.copy(audioCodec = "dts").playbackMode(CAST, false))
-        assertEquals(REMUX, mp4.copy(name = "clip.mov").playbackMode(CAST, false))
-        assertEquals(REMUX, mkv.copy(name = "clip.MP4").playbackMode(CAST, false))
-        assertEquals(MP4, mp4.copy(videoCodec = "hevc").playbackMode(CAST, false))
-        assertEquals(TRANSCODE, mp4.copy(videoCodec = "hevc").playbackMode(BROWSER, false))
+        assertEquals(REMUX, mkv.playbackMode(CAST, Profile.STANDARD))
+        assertEquals(AUDIO, mkv.copy(audioCodec = "dts").playbackMode(CAST, Profile.STANDARD))
+        assertEquals(REMUX, mp4.copy(name = "clip.mov").playbackMode(CAST, Profile.STANDARD))
+        assertEquals(REMUX, mkv.copy(name = "clip.MP4").playbackMode(CAST, Profile.STANDARD))
+        assertEquals(MP4, mp4.copy(videoCodec = "hevc").playbackMode(CAST, Profile.STANDARD))
+        assertEquals(TRANSCODE, mp4.copy(videoCodec = "hevc").playbackMode(BROWSER, Profile.STANDARD))
     }
 
     @Test fun transcodeUnsupportedVideoAndManualFallback() {
-        assertEquals(TRANSCODE, mp4.copy(pixelFormat = "yuv420p10le").playbackMode(CAST, false))
+        assertEquals(TRANSCODE, mp4.copy(pixelFormat = "yuv420p10le").playbackMode(CAST, Profile.STANDARD))
         val avi = mp4.copy(name = "clip.avi", format = "avi", videoCodec = "mpeg4", audioCodec = "mp3")
-        assertEquals(TRANSCODE, avi.playbackMode(CAST, false))
-        assertEquals(TRANSCODE, mp4.playbackMode(CAST, true))
+        assertEquals(TRANSCODE, avi.playbackMode(CAST, Profile.STANDARD))
+        assertEquals(COMPATIBLE, mp4.playbackMode(CAST, Profile.COMPATIBLE))
     }
 
     @Test fun cameraClipChoosesSmoothPlaybackWithOriginalQualityAvailable() {
@@ -42,10 +42,10 @@ class PlaybackTest {
             pixelFormat = "yuv420p10le", frameRate = frameRateOf("60000/1001"))
         assertEquals(59.94, camera.frameRate, 0.01)
         assertEquals(SMOOTH, camera.playbackMode(CAST))
-        assertEquals(MP4, camera.playbackMode(CAST, false))
+        assertEquals(MP4, camera.playbackMode(CAST, Profile.STANDARD))
         assertEquals(MP4, camera.copy(frameRate = 30.0).playbackMode(CAST))
         assertEquals(MP4, camera.copy(size = 95_000_000).playbackMode(CAST))
-        assertEquals(SMOOTH, camera.copy(size = 95_000_000).playbackMode(CAST, true))
+        assertEquals(SMOOTH, camera.copy(size = 95_000_000).playbackMode(CAST, Profile.SMOOTH))
     }
 
     @Test fun frameRateParsingDoesNotInventFrames() {
@@ -54,7 +54,7 @@ class PlaybackTest {
         listOf("", "N/A", "0/0", "1/0", "-1/1", "NaN", "Infinity").forEach {
             assertEquals(0.0, frameRateOf(it), 0.0)
         }
-        assertEquals(TRANSCODE, mp4.copy(frameRate = 30.0).playbackMode(CAST, true))
+        assertEquals(COMPATIBLE, mp4.copy(frameRate = 30.0).playbackMode(CAST, Profile.COMPATIBLE))
         assertFalse(mp4.copy(durationMs = 0, frameRate = 60.0).preferSmoothPlayback)
         assertFalse(mp4.copy(videoCodec = "mpeg4", frameRate = 60.0).supportsSmoothPlayback)
     }
@@ -97,7 +97,7 @@ class PlaybackTest {
         assertEquals(Mode.TRANSCODE, mp4.playbackMode(BROWSER, rotation = 180))
         assertEquals(720 to 1280, mp4.encodingSize(270))
         assertEquals(1280 to 720, mp4.copy(swapsAxes = true).encodingSize(90))
-        assertEquals(Mode.SMOOTH, mp4.copy(frameRate = 60.0).playbackMode(CAST, true, 90))
+        assertEquals(Mode.SMOOTH, mp4.copy(frameRate = 60.0).playbackMode(CAST, Profile.SMOOTH, 90))
     }
 
     @Test fun rotatedShortClipsHaveABoundedPreparationCost() {
