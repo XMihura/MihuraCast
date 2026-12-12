@@ -1,10 +1,10 @@
 <resources>
     <style name="Theme.MihuraCast" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">#101016</item>
-        <item name="android:colorAccent">#C5B2FF</item>
-        <item name="colorAccent">#C5B2FF</item>
+        <item name="android:windowBackground">#090B15</item>
+        <item name="android:colorAccent">#61F1EB</item>
+        <item name="colorAccent">#61F1EB</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:navigationBarColor">#101016</item>
+        <item name="android:navigationBarColor">#090B15</item>
     </style>
     <string name="app_name" translatable="false">MihuraCast</string>
 </resources>

@@ -8,6 +8,8 @@ import com.google.android.gms.cast.*
 import com.google.android.gms.cast.framework.*
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import dev.luma.cast.media.MediaStream
+import dev.luma.cast.media.CAPTION_FILE
+import dev.luma.cast.media.PlaybackOptions
 import dev.luma.cast.media.Video
 import java.net.Inet4Address
 import kotlinx.coroutines.CompletableDeferred
@@ -115,7 +117,7 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         else -> false
     }
 
-    fun load(video: Video, stream: MediaStream, baseUrl: String, resume: Boolean = false) {
+    fun load(video: Video, stream: MediaStream, baseUrl: String, options: PlaybackOptions, resume: Boolean = false) {
         val remote = checkNotNull(client)
         val position = if (resume) remote.approximateStreamPosition.coerceAtLeast(0) else 0L
         val autoplay = !resume || !remote.isPaused
@@ -130,12 +132,24 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
                 putString(MediaMetadata.KEY_TITLE, video.title)
             })
         if (video.durationMs > 0) info.setStreamDuration(video.durationMs)
+        val track = options.captions?.track
+        if (track != null) {
+            info.setMediaTracks(listOf(MediaTrack.Builder(TEXT_TRACK, MediaTrack.TYPE_TEXT)
+                .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+                .setContentId("$baseUrl/$CAPTION_FILE")
+                .setContentType("text/vtt")
+                .setLanguage(track.language)
+                .setName("CC")
+                .build()))
+        }
         if (stream.path.endsWith(".m3u8")) {
             info.setHlsSegmentFormat(HlsSegmentFormat.TS)
             info.setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
         }
-        remote.load(MediaLoadRequestData.Builder().setMediaInfo(info.build())
-            .setCurrentTime(position).setAutoplay(autoplay).build())
+        val load = MediaLoadRequestData.Builder().setMediaInfo(info.build())
+            .setCurrentTime(position).setAutoplay(autoplay).setPlaybackRate(options.speed)
+        if (track != null) load.setActiveTrackIds(activeTracks(options.showCaptions))
+        remote.load(load.build())
             .setResultCallback { result ->
                 if (currentUrl == url && client === remote) {
                     if (result.status.isSuccess) {
@@ -155,6 +169,30 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
 
     fun seek(ms: Long) {
         if (ownsMedia()) client?.seek(MediaSeekOptions.Builder().setPosition(ms).build())
+    }
+
+    private fun activeTracks(enabled: Boolean) = if (enabled) longArrayOf(TEXT_TRACK) else longArrayOf()
+
+    fun speed(rate: Double, done: (Boolean) -> Unit) = control(done) { it.setPlaybackRate(rate) }
+
+    fun captions(show: Boolean, done: (Boolean) -> Unit) = control(done) {
+        it.setActiveMediaTracks(activeTracks(show))
+    }
+
+    private fun control(
+        done: (Boolean) -> Unit,
+        send: (RemoteMediaClient) -> com.google.android.gms.common.api.PendingResult<RemoteMediaClient.MediaChannelResult>
+    ) {
+        val remote = client
+        val url = currentUrl
+        if (remote == null || !ownsMedia()) return done(false)
+        try {
+            send(remote).setResultCallback { result ->
+                if (client === remote && currentUrl == url && ownsMedia()) done(result.status.isSuccess)
+            }
+        } catch (_: IllegalStateException) {
+            done(false)
+        }
     }
 
     fun release(stop: Boolean) {
@@ -270,5 +308,8 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         events.connection(Link.RECONNECTING)
     }
 
-    private companion object { const val TAG = "MihuraCast" }
+    private companion object {
+        const val TAG = "MihuraCast"
+        const val TEXT_TRACK = 1L
+    }
 }

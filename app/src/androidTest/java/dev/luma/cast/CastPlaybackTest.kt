@@ -85,7 +85,9 @@ class CastPlaybackTest {
                             }
                     }
                     try {
-                        if (bitrateTest) {
+                        if (args.getString("verifyOptions") == "true") {
+                            verifyOptions(controller)
+                        } else if (bitrateTest) {
                             measureDirectPlayback(app, controller)
                         } else {
                             exercise(controller)
@@ -107,7 +109,9 @@ class CastPlaybackTest {
         val out = File.createTempFile("smooth-check", ".mp4", app.cacheDir)
         val started = SystemClock.elapsedRealtime()
         try {
-            prepareSmoothVideo(app, video, out) {}
+            val degrees = args.getString("rotation")?.toInt() ?: 0
+            require(degrees in listOf(0, 90, 180, 270))
+            prepareSmoothVideo(app, video, out, degrees) {}
             val encoded = SystemClock.elapsedRealtime() - started
             val input = MediaExtractor()
             val output = MediaExtractor()
@@ -150,7 +154,11 @@ class CastPlaybackTest {
                 check(frames.size == original.size && frames.zip(original).all { (a, b) ->
                     kotlin.math.abs((a - frames.first()) - (b - original.first())) < 1_000
                 })
-                check(before == after && maxOf(width, height) <= 1280 && minOf(width, height) <= 720)
+                if (degrees == 0) check(before == after)
+                val inputPortrait = (video.width < video.height) xor video.swapsAxes
+                val outputPortrait = (width < height) xor ((after?.toIntOrNull() ?: 0) % 180 != 0)
+                if (video.width != video.height) check(outputPortrait == (inputPortrait xor (degrees % 180 != 0)))
+                check(maxOf(width, height) <= 1280 && minOf(width, height) <= 720)
                 check(skew < 100_000 && out.length() < video.size)
             } finally {
                 input.release()
@@ -192,6 +200,66 @@ class CastPlaybackTest {
             check(it.link != Link.UNAVAILABLE) { "Google Cast unavailable" }
             ready(it)
         }
+    }
+
+    private suspend fun verifyOptions(controller: Controller) = with(controller) {
+        val clip = checkNotNull(states.value.video)
+        val degrees = args.getString("rotation")?.toInt() ?: 0
+        val continuous = args.getString("continuous") == "true"
+        chooseCaptions(clip.subtitles.first { it.language == "es" })
+        await { !it.loadingCaptions && it.options.captions != null }
+        setRotation(degrees)
+        setSpeed(if (continuous) 1.0 else 1.25)
+        start(Destination.CAST, compatibility = false)
+        await { it.position >= 1_000 && it.phase == Phase.PLAYING }
+        val framework = CompletableDeferred<CastContext>()
+        CastContext.getSharedInstance(app, Dispatchers.IO.asExecutor())
+            .addOnSuccessListener { framework.complete(it) }
+            .addOnFailureListener { framework.completeExceptionally(it) }
+        val remote = checkNotNull(withTimeout(5_000) { framework.await().sessionManager.currentCastSession?.remoteMediaClient })
+        val id = checkNotNull(remote.mediaInfo?.contentId)
+        suspend fun verify(speed: Double, captions: Boolean): Long = withTimeout(10_000) {
+            var pos: Long
+            do {
+                delay(400)
+                val response = CompletableDeferred<Boolean>()
+                remote.requestStatus().setResultCallback { response.complete(it.status.isSuccess) }
+                check(response.await() && remote.mediaInfo?.contentId == id && states.value.problem == null)
+                val status = checkNotNull(remote.mediaStatus)
+                pos = status.streamPosition
+                val active = status.activeTrackIds?.contains(1L) == true
+                val size = status.videoInfo
+                Log.i(TAG, "options tvMs=$pos rate=${status.playbackRate} cc=$active tv=${size?.width}x${size?.height}")
+                val turned = degrees % 180 != 0
+                val correctSize = size?.width == (if (turned) clip.height else clip.width) &&
+                    size.height == (if (turned) clip.width else clip.height)
+            } while (status.playbackRate != speed || active != captions || !correctSize ||
+                status.playerState != MediaStatus.PLAYER_STATE_PLAYING)
+            pos
+        }
+        if (continuous) {
+            verify(1.0, true)
+            Log.i(TAG, "Visual subtitle check started")
+            await(60_000) { it.position >= 39_000 && it.phase == Phase.PLAYING }
+            check(verify(1.0, true) >= 38_000)
+            return@with
+        }
+        val origin = verify(1.25, true)
+        delay(3_000)
+        check(verify(1.25, true) - origin >= 3_600)
+        toggleCaptions()
+        verify(1.25, false)
+        setSpeed(0.75)
+        verify(0.75, false)
+        toggleCaptions()
+        verify(0.75, true)
+        seek(24_000)
+        await { it.position in 23_000..28_000 && it.phase == Phase.PLAYING }
+        check(verify(0.75, true) in 23_000..30_000)
+        setSpeed(1.0)
+        verify(1.0, true)
+        delay(2_000)
+        Log.i(TAG, "options confirmed by TV after seek")
     }
 
     private suspend fun exercise(controller: Controller) = with(controller) {

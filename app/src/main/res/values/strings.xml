@@ -5,7 +5,6 @@
     <string name="connected">Connected</string>
     <string name="choose">Choose video</string>
     <string name="headline">Play on your TV</string>
-    <string name="intro">Choose a video from your phone and connect to a TV on the same Wi-Fi.</string>
     <string name="connected_intro">Choose a video from this phone to play on %1$s.</string>
     <string name="formats">MP4   ·   MKV   ·   AVI   ·   MOV   ·   WebM</string>
     <string name="cast">Google Cast</string>
@@ -49,6 +48,7 @@
     <string name="wifi_6">Wi-Fi 6 GHz</string>
     <string name="smooth">Smooth playback</string>
     <string name="smooth_detail">Prepares a temporary copy at up to 720p and %1$d fps to reduce Wi-Fi demand. Takes extra time and converts HDR to SDR. Turn off for original quality.</string>
+    <string name="smooth_rotated">Keeps up to %1$d fps when rotating, at up to 720p. Converts HDR to SDR. To play the original, set rotation to 0° and turn this off.</string>
     <string name="compat_detail">Try this if the picture or sound fails. Uses more battery and converts video to H.264 up to 720p.</string>
     <string name="done">Done</string>
     <string name="cast_help">Connect your phone and TV to the same Wi-Fi. Tap Connect, select the TV, then choose a video and press play. On a Philips Android TV, check that Google Cast is enabled.</string>
@@ -67,4 +67,28 @@
     <string name="dismiss">Dismiss</string>
     <string name="browser_confirm">Your phone will share only this video over the local network. Use a trusted Wi-Fi network. Some videos need temporary storage for an MP4 copy.</string>
     <string name="tv">TV</string>
+    <string name="speed">Speed</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="rotation">Rotate</string>
+    <string name="source_angle">Original</string>
+    <string name="captions_off">Off</string>
+    <string name="captions_file">Open subtitle file</string>
+    <string name="captions_formats">SRT, VTT, ASS or SSA · Up to 4 MB</string>
+    <string name="captions_pictures">This video has an unsupported subtitle track. You can add a text file instead.</string>
+    <string name="captions_empty">No embedded text tracks</string>
+    <string name="captions_track">Track %1$d</string>
+    <string name="captions_load">Reading subtitles…</string>
+    <string name="captions_on">Show subtitles</string>
+    <string name="captions_hide">Hide subtitles</string>
+    <string name="rotation_hint">Rotate clockwise on your TV. Turning the picture requires conversion up to 720p. The original file stays intact.</string>
+    <string name="rotation_info">Rotating requires conversion to H.264, up to 720p and 30 fps.</string>
+    <string name="normal">Normal</string>
+    <string name="error_subtitles">Couldn’t read those subtitles. Try a different text track or file under 4 MB.</string>
+    <string name="error_control">The TV couldn’t apply that setting.</string>
+    <string name="cancel_cc">Cancel subtitle selection</string>
+    <string name="start_hint">Connect your TV and phone to the same Wi-Fi.</string>
+    <string name="on_air">Connected</string>
+    <string name="ready">Ready</string>
+    <string name="recent_clear">Remove recent videos from this list? The files will stay on your phone.</string>
+    <string name="rate_increase">Faster playback may need more Wi-Fi bandwidth.</string>
 </resources>

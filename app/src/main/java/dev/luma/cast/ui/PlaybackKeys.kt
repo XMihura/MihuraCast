@@ -1,0 +1,186 @@
+package dev.luma.cast.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.luma.cast.R
+import dev.luma.cast.media.*
+import dev.luma.cast.playback.Controller
+import dev.luma.cast.playback.PlayerState
+import java.text.NumberFormat
+import java.util.Locale
+
+private enum class Tool(val title: Int, val tint: Color) {
+    CAPTIONS(R.string.subtitles, Cyan), ROTATE(R.string.rotation, Pink), SPEED(R.string.speed, Signal)
+}
+
+@Composable
+private fun RowScope.Key(
+    title: Int, color: Color, value: String? = null, enabled: Boolean = true,
+    action: String? = null, status: String? = null, click: () -> Unit,
+) {
+    val tint = if (enabled) color else Muted
+    Surface(onClick = click, enabled = enabled, modifier = Modifier.weight(1f).semantics {
+        if (action != null) onClick(label = action, action = null)
+        if (status != null) stateDescription = status
+    },
+        shape = KeyShape, color = Panel, border = BorderStroke(1.dp, Rule)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.fillMaxWidth().height(3.dp).background(tint))
+            Spacer(Modifier.height(10.dp))
+            if (value == null) Glyph(Symbol.Stop, tint, Modifier.size(24.dp))
+            else Text(value, fontFamily = Mono, color = tint, fontWeight = FontWeight.Bold,
+                maxLines = 1, fontSize = 18.sp, lineHeight = 24.sp)
+            Text(stringResource(title), Modifier.padding(horizontal = 3.dp), color = Light,
+                fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(11.dp))
+        }
+    }
+}
+
+@Composable
+private fun Choice(text: String, checked: Boolean, tint: Color, detail: String? = null, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().selectable(checked, role = Role.RadioButton, onClick = choose)
+        .background(if (checked) tint.copy(alpha = .11f) else Color.Transparent, KeyShape)
+        .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(text, color = if (checked) tint else Light, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            detail?.let { Text(it, fontSize = 13.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+        if (checked) Icon(Icons.Filled.Check, null, tint = tint)
+    }
+}
+
+@Composable
+private fun CaptionChoices(state: PlayerState, controller: Controller, dismiss: () -> Unit) {
+    val video = state.video ?: return
+    val selected = state.options.captions?.track
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && controller.states.value.video?.uri == video.uri) {
+            controller.chooseCaptions(file = uri)
+            dismiss()
+        }
+    }
+    Choice(stringResource(R.string.captions_off), selected == null, Cyan) {
+        controller.chooseCaptions()
+        dismiss()
+    }
+    video.subtitles.forEachIndexed { n, track ->
+        val lang = if (track.language == "und") "" else Locale.forLanguageTag(track.language).displayName
+        val name = lang.ifBlank { track.title.ifBlank { stringResource(R.string.captions_track, n + 1) } }
+        val detail = listOfNotNull(track.title.takeIf { it.isNotBlank() && it != name },
+            track.codec.uppercase(), "#${n + 1}").joinToString(" · ")
+        Choice(name.replaceFirstChar { it.titlecase() }, track == selected, Cyan, detail) {
+            if (track != selected) controller.chooseCaptions(track)
+            dismiss()
+        }
+    }
+    if (selected != null && selected.index == null) {
+        Choice(selected.title, true, Cyan) { dismiss() }
+    }
+    if (video.subtitles.isEmpty() || video.hasBitmapSubtitles) {
+        Text(stringResource(if (video.hasBitmapSubtitles) R.string.captions_pictures else R.string.captions_empty),
+            Modifier.padding(14.dp), color = Muted, fontSize = 14.sp)
+    }
+    Spacer(Modifier.height(14.dp))
+    Primary(stringResource(R.string.captions_file), Symbol.Folder) {
+        // Many document providers use application/octet-stream for .srt and .ass.
+        file.launch(arrayOf("*/*"))
+    }
+    Text(stringResource(R.string.captions_formats), Modifier.padding(vertical = 10.dp), color = Muted, fontSize = 13.sp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlaybackKeys(state: PlayerState, controller: Controller, enabled: Boolean = true) {
+    val options = state.options
+    val selected = options.captions?.track
+    var open by rememberSaveable { mutableStateOf<Tool?>(null) }
+    val numbers = remember(Locale.getDefault()) { NumberFormat.getNumberInstance() }
+    fun speed(rate: Double) = numbers.format(rate) + "×"
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.active) {
+            val cc = when {
+                state.loadingCaptions -> "…"
+                selected == null -> "—"
+                selected.language != "und" -> selected.language.substringBefore('-').uppercase()
+                selected.index == null -> selected.codec.uppercase()
+                else -> "#${state.video?.subtitles?.indexOf(selected)?.plus(1)}"
+            }
+            val status = when {
+                state.loadingCaptions -> stringResource(R.string.captions_load)
+                selected == null -> stringResource(R.string.captions_off)
+                else -> selected.title.ifBlank { cc }
+            }
+            Key(R.string.subtitles, Cyan, "CC $cc", status = status) { open = Tool.CAPTIONS }
+            Key(R.string.rotation, Pink, "${options.rotation}°") { open = Tool.ROTATE }
+        } else if (selected != null) {
+            Key(R.string.subtitles, Cyan, if (options.showCaptions) "CC ✓" else "CC —", enabled,
+                stringResource(if (options.showCaptions) R.string.captions_hide else R.string.captions_on)) {
+                controller.toggleCaptions()
+            }
+        }
+        Key(R.string.speed, Signal, speed(options.speed), enabled) { open = Tool.SPEED }
+        if (state.active) Key(R.string.stop, Coral) { controller.stop() }
+    }
+    val tool = open ?: return
+    if (!enabled || (state.active && tool != Tool.SPEED)) return
+    val close = { open = null }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Panel, contentColor = Light, shape = KeyShape, dragHandle = null) {
+        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().align(Alignment.CenterHorizontally)
+            .verticalScroll(rememberScrollState()).padding(18.dp, 16.dp, 18.dp, 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Section("20${tool.ordinal + 1}", tool.title, tool.tint, Modifier.weight(1f))
+                IconButton(close) { Icon(Icons.Filled.Close, stringResource(R.string.dismiss)) }
+            }
+            HorizontalDivider(color = Rule)
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.selectableGroup()) {
+                when (tool) {
+                    Tool.CAPTIONS -> CaptionChoices(state, controller, close)
+                    Tool.SPEED -> {
+                        playbackSpeeds.forEach { rate ->
+                            val text = if (rate == 1.0) "1×  ·  " + stringResource(R.string.normal) else speed(rate)
+                            Choice(text, rate == options.speed, Signal) { controller.setSpeed(rate); close() }
+                        }
+                        Text(stringResource(R.string.rate_increase), Modifier.padding(12.dp), color = Muted)
+                    }
+                    Tool.ROTATE -> {
+                        listOf(0, 90, 180, 270).forEach { degrees ->
+                            val text = if (degrees == 0) "0°  ·  " + stringResource(R.string.source_angle) else "$degrees°"
+                            Choice(text, degrees == options.rotation, Pink) { controller.setRotation(degrees); close() }
+                        }
+                        Text(stringResource(R.string.rotation_hint), Modifier.padding(12.dp), color = Muted)
+                    }
+                }
+            }
+        }
+    }
+}

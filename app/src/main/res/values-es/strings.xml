@@ -5,7 +5,6 @@
     <string name="connected">Conectado</string>
     <string name="choose">Elegir vídeo</string>
     <string name="headline">Ver en la tele</string>
-    <string name="intro">Elige un vídeo del móvil y conéctate a una tele que esté en la misma red Wi-Fi.</string>
     <string name="connected_intro">Elige un vídeo del móvil para verlo en %1$s.</string>
     <string name="formats">MP4   ·   MKV   ·   AVI   ·   MOV   ·   WebM</string>
     <string name="cast">Google Cast</string>
@@ -49,6 +48,7 @@
     <string name="wifi_6">Wi-Fi de 6 GHz</string>
     <string name="smooth">Reproducción fluida</string>
     <string name="smooth_detail">Prepara una copia temporal de hasta 720p y %1$d fps para reducir el tráfico Wi-Fi. Tarda un poco más y convierte HDR a SDR. Desactívalo para mantener la calidad original.</string>
+    <string name="smooth_rotated">Al girar, conserva hasta %1$d fps a un máximo de 720p y convierte HDR a SDR. Para ver el original, vuelve a 0° y desactiva esta opción.</string>
     <string name="compat_detail">Actívalo si falla la imagen o el sonido. Consume más batería y convierte el vídeo a H.264 hasta 720p.</string>
     <string name="done">Listo</string>
     <string name="cast_help">Conecta el móvil y la tele a la misma red Wi-Fi. Pulsa Conectar, elige la tele, selecciona un vídeo y pulsa reproducir. En una Philips con Android TV, comprueba que Google Cast esté activado.</string>
@@ -67,4 +67,28 @@
     <string name="dismiss">Cerrar</string>
     <string name="browser_confirm">El móvil compartirá solo este vídeo por la red local. Usa una red Wi-Fi de confianza. Algunos vídeos necesitan espacio temporal para crear una copia MP4.</string>
     <string name="tv">Tele</string>
+    <string name="speed">Velocidad</string>
+    <string name="subtitles">Subtítulos</string>
+    <string name="rotation">Girar</string>
+    <string name="source_angle">Original</string>
+    <string name="captions_off">Sin subtítulos</string>
+    <string name="captions_file">Abrir archivo de subtítulos</string>
+    <string name="captions_formats">SRT, VTT, ASS o SSA · Hasta 4 MB</string>
+    <string name="captions_pictures">El vídeo tiene una pista de subtítulos incompatible. Puedes añadir un archivo de texto.</string>
+    <string name="captions_empty">Sin pistas de texto integradas</string>
+    <string name="captions_track">Pista %1$d</string>
+    <string name="captions_load">Leyendo subtítulos…</string>
+    <string name="captions_on">Mostrar subtítulos</string>
+    <string name="captions_hide">Ocultar subtítulos</string>
+    <string name="rotation_hint">Gira la imagen en la tele en sentido horario. El giro necesita conversión hasta 720p. El archivo original se conserva.</string>
+    <string name="rotation_info">El giro requiere conversión a H.264, hasta 720p y 30 fps.</string>
+    <string name="normal">Normal</string>
+    <string name="error_subtitles">No se pudieron leer los subtítulos. Prueba otra pista o un archivo de texto de menos de 4 MB.</string>
+    <string name="error_control">La tele no pudo aplicar ese ajuste.</string>
+    <string name="cancel_cc">Cancelar selección de subtítulos</string>
+    <string name="start_hint">Conecta la tele y el móvil a la misma red Wi-Fi.</string>
+    <string name="on_air">Conectado</string>
+    <string name="ready">Listo</string>
+    <string name="recent_clear">¿Quitar los vídeos recientes de esta lista? Los archivos seguirán en el móvil.</string>
+    <string name="rate_increase">A mayor velocidad puedes necesitar más ancho de banda Wi-Fi.</string>
 </resources>

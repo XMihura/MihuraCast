@@ -17,18 +17,27 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luma.cast.media.VideoReader
 
-internal val Ink = Color(0xFF101016)
-internal val Panel = Color(0xFF1D1D27)
-internal val Lilac = Color(0xFFC4AFFF)
-internal val Muted = Color(0xFFACA9BC)
-internal val Light = Color(0xFFF8F7FF)
-internal val Peach = Color(0xFFFFB394)
+internal val Ink = Color(0xFF090B15)
+internal val Panel = Color(0xFF161A2C)
+internal val Rule = Color(0xFF32394F)
+internal val Signal = Color(0xFFFBE552)
+internal val Cyan = Color(0xFF61F1EB)
+internal val Pink = Color(0xFFFF77BB)
+internal val Green = Color(0xFF92F89A)
+internal val Muted = Color(0xFFB4BDD4)
+internal val Light = Color(0xFFF6F5EC)
+internal val Coral = Color(0xFFFF877C)
+internal val Mono = FontFamily.Monospace
+internal val KeyShape = RoundedCornerShape(5.dp)
 
 internal enum class Symbol { Folder, Cast, Browser, ArrowLeft10, ArrowRight10, Pause, Stop, Film }
 
@@ -102,31 +111,40 @@ internal fun Glyph(symbol: Symbol, color: Color = LocalContentColor.current, mod
 }
 
 @Composable
-internal fun Primary(text: String, icon: Symbol? = null, onClick: () -> Unit) {
-    Button(
-        onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
-        shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(
-            containerColor = Lilac, contentColor = Color(0xFF211534)
-        )
-    ) {
-        if (icon != null) {
-            Glyph(icon, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(11.dp))
+internal fun Primary(text: String, icon: Symbol? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = KeyShape,
+        color = if (enabled) Signal else Rule, contentColor = if (enabled) Ink else Muted) {
+        Row(Modifier.heightIn(min = 58.dp).padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Glyph(icon, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(12.dp))
+            }
+            Text(text, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(6.dp))
+            Canvas(Modifier.size(24.dp, 15.dp)) {
+                repeat(2) { i ->
+                    val x = i * size.width * .5f
+                    drawPath(Path().apply {
+                        moveTo(x, 0f); lineTo(x + size.width * .44f, size.height / 2)
+                        lineTo(x, size.height); close()
+                    }, Ink)
+                }
+            }
         }
-        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 internal fun OptionRow(symbol: Symbol, title: String, subtitle: String, tint: Color, action: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = action).padding(16.dp, 15.dp),
+        Modifier.fillMaxWidth().clickable(onClick = action).padding(12.dp, 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(43.dp).background(tint.copy(.12f), RoundedCornerShape(14.dp)),
+            Modifier.size(38.dp).background(tint, RoundedCornerShape(3.dp)),
             contentAlignment = Alignment.Center
-        ) { Glyph(symbol, tint, Modifier.size(22.dp)) }
+        ) { Glyph(symbol, Ink, Modifier.size(24.dp)) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -138,21 +156,32 @@ internal fun OptionRow(symbol: Symbol, title: String, subtitle: String, tint: Co
 }
 
 @Composable
-internal fun Preview(reader: VideoReader, uri: String, modifier: Modifier, large: Boolean) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, uri) {
-        value = reader.thumbnail(uri, if (large) 960 else 240)
+internal fun Preview(reader: VideoReader, uri: String, modifier: Modifier, large: Boolean, rotation: Int = 0) {
+    val inspecting = LocalInspectionMode.current
+    val bitmap by produceState<android.graphics.Bitmap?>(null, uri, large, inspecting) {
+        if (!inspecting) value = reader.thumbnail(uri, if (large) 960 else 240)
     }
     Box(
-        modifier.clip(RoundedCornerShape(if (large) 22.dp else 12.dp)).background(Panel),
+        modifier.clip(KeyShape).background(if (large) Color.Black else Panel),
         contentAlignment = Alignment.Center
     ) {
         val frame = bitmap
         if (frame != null) {
-            Image(frame.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val turn = if (rotation % 180 == 0) Modifier else Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
+                    constraints.maxHeight, constraints.maxWidth))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.place((constraints.maxWidth - placeable.width) / 2,
+                        (constraints.maxHeight - placeable.height) / 2)
+                }
+            }
+            Image(frame.asImageBitmap(), null, Modifier.fillMaxSize().then(turn)
+                .graphicsLayer { rotationZ = rotation.toFloat() },
+                contentScale = if (large) ContentScale.Fit else ContentScale.Crop)
         } else if (large) {
-            Sunset(Modifier.fillMaxHeight(.88f))
+            Rainbow(Modifier.fillMaxSize())
         } else {
-            Glyph(Symbol.Film, Lilac)
+            Glyph(Symbol.Film, Cyan)
         }
     }
 }

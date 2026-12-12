@@ -20,7 +20,7 @@ class MihuraCastApp : Application() {
 }
 
 enum class Phase { IDLE, READING, PREPARING, BUFFERING, PLAYING, PAUSED, SHARING }
-enum class Problem { OPEN, CONNECTION, NETWORK, NETWORK_CHANGED, SPACE, PREPARE, RECEIVER, TIMEOUT, STOP_FIRST }
+enum class Problem { OPEN, CONNECTION, NETWORK, NETWORK_CHANGED, SPACE, PREPARE, RECEIVER, TIMEOUT, STOP_FIRST, SUBTITLES, CONTROL }
 
 data class PlayerState(
     val video: Video? = null,
@@ -35,6 +35,8 @@ data class PlayerState(
     val position: Long = 0,
     val duration: Long = 0,
     val browserUrl: String? = null,
+    val options: PlaybackOptions = PlaybackOptions(),
+    val loadingCaptions: Boolean = false,
     val problem: Problem? = null,
 ) {
     val active get() = destination != null
@@ -57,6 +59,7 @@ class Controller(private val app: Application) : CastEvents {
     private val recent = RecentVideos(app)
     private val cast = CastGateway(this)
     private var selection: Job? = null
+    private var captions: Job? = null
     private var stream: Job? = null
     private var reconnect: Job? = null
     private var sessionId = 0
@@ -81,13 +84,14 @@ class Controller(private val app: Application) : CastEvents {
             return
         }
         selection?.cancel()
-        state = state.copy(phase = Phase.READING, problem = null)
+        captions?.cancel()
+        state = state.copy(phase = Phase.READING, problem = null, loadingCaptions = false)
         selection = scope.launch {
             try {
                 val video = reader.inspect(uri)
                 state = state.copy(
                     video = video, phase = Phase.IDLE, position = 0, duration = video.durationMs,
-                    mode = null, problem = null
+                    mode = null, problem = null, options = PlaybackOptions()
                 )
                 startup.await()
                 val items = withContext(Dispatchers.IO) { runCatching { recent.remember(video) }.getOrNull() }
@@ -103,7 +107,9 @@ class Controller(private val app: Application) : CastEvents {
     fun home() {
         if (state.active) return
         selection?.cancel()
-        state = state.copy(video = null, phase = Phase.IDLE, mode = null, problem = null)
+        captions?.cancel()
+        state = state.copy(video = null, phase = Phase.IDLE, mode = null, problem = null,
+            options = PlaybackOptions(), loadingCaptions = false)
     }
 
     fun clearRecents() {
@@ -114,15 +120,63 @@ class Controller(private val app: Application) : CastEvents {
 
     fun dismissProblem() { state = state.copy(problem = null) }
 
+    fun chooseCaptions(track: SubtitleTrack? = null, file: Uri? = null) {
+        val video = state.video ?: return
+        if (state.active || state.phase != Phase.IDLE) return
+        captions?.cancel()
+        if (track == null && file == null) {
+            state = state.copy(options = state.options.copy(captions = null), loadingCaptions = false, problem = null)
+            return
+        }
+        state = state.copy(loadingCaptions = true, problem = null)
+        captions = scope.launch {
+            try {
+                val ready = prepareCaptions(app, video, track, file)
+                state = state.copy(options = state.options.copy(captions = ready, showCaptions = true),
+                    loadingCaptions = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                state = state.copy(loadingCaptions = false, problem = Problem.SUBTITLES)
+            }
+        }
+    }
+
+    fun setRotation(degrees: Int) {
+        if (state.phase == Phase.IDLE) state = state.copy(options = state.options.copy(rotation = degrees))
+    }
+
+    fun setSpeed(speed: Double) {
+        if (speed !in playbackSpeeds) return
+        if (state.phase == Phase.IDLE) {
+            state = state.copy(options = state.options.copy(speed = speed))
+        } else if (state.destination == Destination.CAST) {
+            cast.speed(speed) { ok ->
+                state = if (ok) state.copy(options = state.options.copy(speed = speed), problem = null)
+                    else state.copy(problem = Problem.CONTROL)
+            }
+        }
+    }
+
+    fun toggleCaptions() {
+        if (state.destination != Destination.CAST || state.options.captions == null) return
+        val enabled = !state.options.showCaptions
+        cast.captions(enabled) { ok ->
+            state = if (ok) state.copy(options = state.options.copy(showCaptions = enabled), problem = null)
+                else state.copy(problem = Problem.CONTROL)
+        }
+    }
+
     fun start(destination: Destination, compatibility: Boolean? = null) {
         val video = state.video ?: return
-        if (state.phase != Phase.IDLE || state.active) return
+        if (state.phase != Phase.IDLE || state.active || state.loadingCaptions) return
         if (destination == Destination.CAST && state.link != Link.CONNECTED) {
             state = state.copy(problem = Problem.CONNECTION)
             return
         }
         state = state.copy(
-            phase = Phase.PREPARING, mode = video.playbackMode(destination, compatibility ?: video.preferSmoothPlayback),
+            phase = Phase.PREPARING,
+            mode = video.playbackMode(destination, compatibility ?: video.preferSmoothPlayback, state.options.rotation),
             destination = destination, problem = null, fraction = null, position = 0
         )
         val intent = Intent(service).putExtra(StreamService.ID, ++sessionId)
@@ -153,7 +207,7 @@ class Controller(private val app: Application) : CastEvents {
                 var address = lan.address() ?: return@launch stop(Problem.NETWORK)
                 withContext(Dispatchers.IO) { check(cache.mkdirs()) }
                 coroutineScope {
-                    val media = MediaStream.prepare(app, video, mode, destination, cache, this) { fraction ->
+                    val media = MediaStream.prepare(app, video, mode, destination, cache, this, state.options) { fraction ->
                         scope.launch {
                             if (isCurrent(id) && state.phase == Phase.PREPARING) state = state.copy(fraction = fraction)
                         }
@@ -171,7 +225,7 @@ class Controller(private val app: Application) : CastEvents {
                                 val resume = state.recovering
                                 if (resume && !cast.canResume()) return@coroutineScope stop(Problem.CONNECTION, false)
                                 state = state.copy(phase = Phase.BUFFERING, recovering = false)
-                                cast.load(video, media, server.url, resume)
+                                cast.load(video, media, server.url, state.options, resume)
                                 if (resume) Log.i("MihuraCast", "Resuming Cast on new local address")
                             }
                             address = monitor(server, lan, address, receiver) ?: return@coroutineScope
@@ -239,7 +293,8 @@ class Controller(private val app: Application) : CastEvents {
         val casting = state.destination == Destination.CAST
         state = state.copy(
             phase = Phase.IDLE, destination = null, browserUrl = null,
-            problem = problem, fraction = null, position = 0, recovering = false
+            problem = problem, fraction = null, position = 0, recovering = false,
+            options = state.options.copy(showCaptions = true)
         )
         if (casting) {
             reconnect?.cancel()

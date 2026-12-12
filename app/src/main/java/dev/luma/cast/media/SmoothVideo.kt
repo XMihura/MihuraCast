@@ -24,7 +24,7 @@ private const val VIDEO_BITRATE = 8_000_000
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun prepareSmoothVideo(
-    context: Context, video: Video, output: File, progress: (Float) -> Unit,
+    context: Context, video: Video, output: File, rotation: Int = 0, progress: (Float) -> Unit,
 ) {
     // Allow room for audio, container overhead and variation in the encoder's bitrate.
     val estimate = video.durationMs * (VIDEO_BITRATE / 8_000L) * 5 / 4
@@ -32,8 +32,9 @@ internal suspend fun prepareSmoothVideo(
     withContext(Dispatchers.Main.immediate) {
         val scale = minOf(1f, 1280f / maxOf(video.width, video.height), 720f / minOf(video.width, video.height))
         val item = EditedMediaItem.Builder(MediaItem.fromUri(video.uri)).apply {
-            if (scale < 1f) {
-                val resize = ScaleAndRotateTransformation.Builder().setScale(scale, scale).build()
+            if (scale < 1f || rotation != 0) {
+                val resize = ScaleAndRotateTransformation.Builder().setScale(scale, scale)
+                    .setRotationDegrees(-rotation.toFloat()).build()
                 setEffects(Effects(emptyList(), listOf(resize)))
             }
         }.build()

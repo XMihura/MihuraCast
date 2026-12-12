@@ -48,7 +48,8 @@ class VideoReader(private val context: Context) {
             val input = FFmpegKitConfig.getSafParameterForRead(context, uri)
             val args = listOf(
                 "-v", "error", "-of", "json", "-show_entries",
-                "format=format_name,duration:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic"
+                "format=format_name,duration:stream=index,codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate" +
+                    ":stream_disposition=attached_pic:stream_tags=language,title:stream_side_data=rotation"
             ) + inputOptions + listOf("-i", input)
             val session = MediaInformationSession.create(args.toTypedArray())
             FFmpegKitConfig.getMediaInformationExecute(session, 5_000)
@@ -58,13 +59,27 @@ class VideoReader(private val context: Context) {
             it.type == "video" && it.allProperties.optJSONObject("disposition")?.optInt("attached_pic") != 1
         } ?: throw IOException("Missing video track")
         val audio = info.streams.firstOrNull { it.type == "audio" }
+        val text = info.streams.filter { it.type == "subtitle" }
+        val tracks = text.mapNotNull { stream ->
+            val props = stream.allProperties
+            val tags = props.optJSONObject("tags")
+            val index = props.optInt("index", -1)
+            if (index < 0 || stream.codec !in textCodecs) return@mapNotNull null
+            SubtitleTrack(index, languageTag(tags?.optString("language")),
+                tags?.optString("title").orEmpty().trim().take(80), stream.codec.orEmpty())
+        }
+        val sideData = video.allProperties.optJSONArray("side_data_list")
+        val swapsAxes = sideData != null && (0 until sideData.length()).any {
+            sideData.optJSONObject(it)?.optInt("rotation")?.rem(180)?.let { angle -> angle != 0 } == true
+        }
         val duration = info.duration?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: 0.0
         val fps = frameRateOf(video.allProperties.optString("avg_frame_rate")).takeIf { it > 0 }
             ?: frameRateOf(video.allProperties.optString("r_frame_rate"))
         Video(
             uri.toString(), name, size, (duration * 1000).roundToLong(),
             video.width?.toInt() ?: 0, video.height?.toInt() ?: 0,
-            info.format.orEmpty(), video.codec.orEmpty(), audio?.codec, video.format.orEmpty(), fps
+            info.format.orEmpty(), video.codec.orEmpty(), audio?.codec, video.format.orEmpty(), fps,
+            tracks, text.size > tracks.size, swapsAxes
         )
     }
 

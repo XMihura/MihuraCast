@@ -18,11 +18,11 @@ import kotlinx.coroutines.sync.withLock
 class InsufficientSpace : IOException()
 
 /** One conversion per session. Never interpolate document names into FFmpeg commands. */
-internal class Conversion(private val context: Context, private val video: Video) {
+internal class Conversion(private val context: Context, private val video: Video, private val rotation: Int = 0) {
     // Choosing AVC by MIME alone can start an encoder which then rejects the first
     // frame (e.g. Qualcomm's 128px minimum height). Resolve once for the whole movie.
     private val encoder by lazy {
-        val (width, height) = video.encodingSize() ?: return@lazy null
+        val (width, height) = video.encodingSize(rotation) ?: return@lazy null
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
         MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
     }
@@ -57,9 +57,17 @@ internal class Conversion(private val context: Context, private val video: Video
     private fun tracks(mode: Mode): List<String> = buildList {
         addAll(listOf("-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1"))
         if (mode == Mode.TRANSCODE) {
-            // Fit the frame inside 720p without upscaling. A conservative AVC stream for older TVs.
+            val (w, h) = checkNotNull(video.encodingSize(rotation))
+            // Scale before transposing to keep the rotation buffer small, even for a 4K source.
+            val size = if (rotation % 180 == 0) "$w:$h" else "$h:$w"
+            val turn = when (rotation) {
+                90 -> ",transpose=clock"
+                180 -> ",hflip,vflip"
+                270 -> ",transpose=cclock"
+                else -> ""
+            }
             addAll(listOf(
-                "-vf", "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=nv12",
+                "-vf", "scale=$size$turn,setsar=1,format=nv12",
                 "-c:v", "h264_mediacodec", "-b:v", "3500k", "-g", "60", "-bf", "0",
                 // Keep in-band parameter sets. Some MediaCodec encoders otherwise emit
                 // zero video packets for MP4 while still returning a successful status.
@@ -74,7 +82,7 @@ internal class Conversion(private val context: Context, private val video: Video
         else addAll(listOf("-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"))
     }
 
-    private suspend fun execute(args: List<String>, progress: (Float) -> Unit) {
+    internal suspend fun execute(args: List<String>, progress: (Float) -> Unit) {
         // Wait for the native writer to finish before deleting its session directory, even on Stop.
         val finished = CompletableDeferred<Unit>()
         try {

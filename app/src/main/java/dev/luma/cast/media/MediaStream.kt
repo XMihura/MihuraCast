@@ -22,28 +22,43 @@ class MediaStream(
             destination: Destination,
             cache: File,
             scope: CoroutineScope,
+            options: PlaybackOptions = PlaybackOptions(),
             progress: (Float) -> Unit,
         ): MediaStream = withContext(Dispatchers.IO) {
             val reader = VideoReader(context)
-            val converter = Conversion(context, video)
+            val converter = Conversion(context, video, options.rotation)
+            fun stream(path: String, mime: String, open: suspend (String) -> Resource?) =
+                MediaStream(path, mime) { name ->
+                    if (name == CAPTION_FILE) options.captions?.resource else open(name)
+                }
             if (mode == Mode.TRANSCODE && destination == Destination.CAST && video.durationMs > 0) {
+                if (video.preferRotatedFile(options.rotation)) {
+                    val file = File(cache, "movie.mp4")
+                    try {
+                        converter.mp4(mode, file, progress)
+                        val movie = Resource.file("video/mp4", file)
+                        return@withContext stream(file.name, movie.type) { name -> movie.takeIf { name == file.name } }
+                    } catch (_: InsufficientSpace) {
+                        // The segmented path needs only a single temporary segment on disk.
+                    }
+                }
                 val segments = Segments(Timeline(video.durationMs), cache, converter, scope)
                 segments.get("0.ts") // Fail before a Cast LOAD if this phone cannot encode the video.
-                return@withContext MediaStream("index.m3u8", "application/x-mpegURL", segments::get)
+                return@withContext stream("index.m3u8", "application/x-mpegURL", segments::get)
             }
             val movie = when (mode) {
                 Mode.MP4 -> reader.stream(video, "video/mp4")
                 Mode.WEBM -> reader.stream(video, "video/webm")
                 else -> {
                     val file = File(cache, "movie.mp4")
-                    if (mode == Mode.SMOOTH) prepareSmoothVideo(context, video, file, progress)
+                    if (mode == Mode.SMOOTH) prepareSmoothVideo(context, video, file, options.rotation, progress)
                     else converter.mp4(mode, file, progress)
                     Resource.file("video/mp4", file)
                 }
             }
             val path = if (mode == Mode.WEBM) "movie.webm" else "movie.mp4"
-            val page = if (destination == Destination.BROWSER) browserPage(path, context.getString(R.string.app_name)) else null
-            MediaStream(path, movie.type) { request ->
+            val page = if (destination == Destination.BROWSER) browserPage(path, context, options) else null
+            stream(path, movie.type) { request ->
                 when (request) {
                     path -> movie
                     "" -> page
@@ -52,13 +67,34 @@ class MediaStream(
             }
         }
 
-        private fun browserPage(path: String, appName: String): Resource {
+        private fun browserPage(path: String, context: Context, options: PlaybackOptions): Resource {
             // Only app-controlled values appear in HTML. File names stay private.
+            val appName = context.getString(R.string.app_name)
+            val track = options.captions?.let {
+                val lang = languageTag(it.track.language)
+                val active = if (options.showCaptions) " default" else ""
+                """<track kind="subtitles" src="./$CAPTION_FILE" srclang="$lang"$active>"""
+            }.orEmpty()
+            val speeds = playbackSpeeds.joinToString("") { rate ->
+                val selected = if (options.speed == rate) " selected" else ""
+                """<option value="$rate"$selected>${rate}×</option>"""
+            }
             val html = """
                 <!doctype html><html><head><meta charset="utf-8"><title>$appName</title>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                <style>body{margin:0;background:#090810}video{width:100%;height:100vh}</style>
-                </head><body><video controls autoplay autofocus src="./$path"></video></body></html>
+                <style>body{margin:0;background:#070914}video{width:100%;height:100vh}
+                select{position:fixed;top:3%;right:3%;padding:.4em;background:#070914;color:#ffec5e;
+                border:1px solid currentColor;font:18px monospace}select:focus{opacity:1}</style>
+                </head><body><video controls autoplay autofocus src="./$path">$track</video>
+                <select aria-label="${context.getString(R.string.speed)}">$speeds</select>
+                <script>
+                var v=document.querySelector('video'),s=document.querySelector('select');
+                function speed(){v.defaultPlaybackRate=v.playbackRate=Number(s.value)}
+                s.onchange=speed;v.onloadedmetadata=speed;speed();
+                v.onplaying=function(){s.style.opacity=0};
+                v.onpause=s.onfocus=s.onmousemove=function(){s.style.opacity=1};
+                s.onblur=function(){if(!v.paused)s.style.opacity=0};
+                </script></body></html>
             """.trimIndent()
             return Resource.bytes("text/html; charset=utf-8", html.toByteArray())
         }
