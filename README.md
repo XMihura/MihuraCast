@@ -2,8 +2,6 @@
 
 # MihuraCast
 
-<img src="assets/home.png" width="225" align="right" alt="MihuraCast with a rainbow banner, a video picker and two ways to connect">
-
 MihuraCast plays videos stored on an Android phone on a TV. The interface follows the phone’s English or Spanish language setting. It works with 64-bit Android 8.0 or newer on ARM64 and x86-64.
 
 ## MihuraCast Alpha 1
@@ -12,11 +10,11 @@ MihuraCast plays videos stored on an Android phone on a TV. The interface follow
 
 Install **MihuraCast Alpha** on the phone. It has its own icon and storage and can coexist with Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. The signed APK is available without a GitHub account.
 
-**En español** · [Descarga la Alpha](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) e instálala en el móvil sin quitar ninguna otra versión. Necesitas Android 8 o posterior de 64 bits. Puedes descargar el APK sin iniciar sesión en GitHub. Conecta ambos dispositivos a la misma red de confianza y elige un vídeo.
-
-- **Conectar** abre Google Cast. Elige una pantalla y pulsa **Ver en**.
-- **Usar navegador o reproductor** crea un enlace temporal. En la tele, abre el enlace de **Navegador** o usa el de **Reproductor** en una app que acepte una dirección de red, como VLC.
-- **Cambiar** permite elegir **Estándar**, **Reproducción fluida** o **Modo de compatibilidad**. Para un MP4 4K compatible a resolución original, usa Estándar y giro de 0°. Prueba Compatibilidad si falla la imagen o el sonido.
+<p>
+  <img src="assets/home.png" width="31%" alt="Choose a video on Android">
+  <img src="assets/player.png" width="31%" alt="Choose subtitles, rotation and speed before casting Night Express">
+  <img src="assets/remote.png" width="31%" alt="Control playback, seeking and captions from the phone">
+</p>
 
 ## Which devices can play a video?
 
@@ -53,15 +51,11 @@ While streaming, a foreground service keeps the CPU awake with a renewable, time
 - **Rotate** turns the image clockwise by 90°, 180° or 270°. Choose the angle before playback. The phone creates a temporary H.264 version at up to 720p and keeps the original intact. This uses additional battery and can take time.
 - **Speed** offers seven settings from 0.5× to 2×. You can also change it during playback using the phone for Cast or the speed menu in the TV browser. Support depends on the receiver. Select 1× if playback is uneven.
 
-**En español** · Antes de reproducir, pulsa **Subtítulos** para elegir una pista o abrir un archivo. **Girar** aplica el giro en la tele y conserva el original. Durante la emisión puedes mostrar u ocultar los subtítulos con **CC** y ajustar la **Velocidad**.
-
 ## Other TVs
 
 Choose **Use browser or player** and open the displayed address on another device. Use the **Video player** tab if the TV browser cannot load the page. If the picture or audio fails, stop sharing and try **Compatibility mode**. A link becomes invalid when you stop or switch to a different local address. You get a new link each time you share.
 
 The link uses unencrypted HTTP on the local network. Anyone who has the complete address and can reach the phone can watch that video. Stop sharing to revoke the link. Browser links also expire after 15 minutes without transfers. A device may still play bytes already buffered.
-
-<br clear="right">
 
 ## Playback decisions
 
