@@ -1,0 +1,99 @@
+package dev.luma.cast
+
+import dev.luma.cast.media.*
+import dev.luma.cast.media.Destination.*
+import dev.luma.cast.media.Mode.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackTest {
+    private val mp4 = Video(
+        "content://video/1", "Trip.MP4", 1_000L, 65_000, 1920, 1080,
+        "mov,mp4,m4a,3gp,3g2,mj2", "h264", "aac", "yuv420p"
+    )
+
+    @Test fun compatibleTracksPreferDirectStreaming() {
+        assertEquals(MP4, mp4.playbackMode(CAST, false))
+        assertEquals(MP4, mp4.copy(audioCodec = null).playbackMode(BROWSER, false))
+        val webm = mp4.copy(name = "clip.webm", format = "matroska,webm", videoCodec = "vp9", audioCodec = "opus")
+        assertEquals(WEBM, webm.playbackMode(CAST, false))
+        assertEquals(TRANSCODE, webm.playbackMode(CAST, true))
+    }
+
+    @Test fun keepCompatibleVideoWhenPossible() {
+        val mkv = mp4.copy(name = "Movie.mkv", format = "matroska,webm")
+        assertEquals(REMUX, mkv.playbackMode(CAST, false))
+        assertEquals(AUDIO, mkv.copy(audioCodec = "dts").playbackMode(CAST, false))
+        assertEquals(REMUX, mp4.copy(name = "clip.mov").playbackMode(CAST, false))
+        assertEquals(REMUX, mkv.copy(name = "clip.MP4").playbackMode(CAST, false))
+        assertEquals(MP4, mp4.copy(videoCodec = "hevc").playbackMode(CAST, false))
+        assertEquals(TRANSCODE, mp4.copy(videoCodec = "hevc").playbackMode(BROWSER, false))
+    }
+
+    @Test fun transcodeUnsupportedVideoAndManualFallback() {
+        assertEquals(TRANSCODE, mp4.copy(pixelFormat = "yuv420p10le").playbackMode(CAST, false))
+        val avi = mp4.copy(name = "clip.avi", format = "avi", videoCodec = "mpeg4", audioCodec = "mp3")
+        assertEquals(TRANSCODE, avi.playbackMode(CAST, false))
+        assertEquals(TRANSCODE, mp4.playbackMode(CAST, true))
+    }
+
+    @Test fun cameraClipChoosesSmoothPlaybackWithOriginalQualityAvailable() {
+        val camera = mp4.copy(size = 840_000_000, durationMs = 120_000, videoCodec = "hevc",
+            pixelFormat = "yuv420p10le", frameRate = frameRateOf("60000/1001"))
+        assertEquals(59.94, camera.frameRate, 0.01)
+        assertEquals(SMOOTH, camera.playbackMode(CAST))
+        assertEquals(MP4, camera.playbackMode(CAST, false))
+        assertEquals(MP4, camera.copy(frameRate = 30.0).playbackMode(CAST))
+        assertEquals(MP4, camera.copy(size = 95_000_000).playbackMode(CAST))
+        assertEquals(SMOOTH, camera.copy(size = 95_000_000).playbackMode(CAST, true))
+    }
+
+    @Test fun frameRateParsingDoesNotInventFrames() {
+        assertEquals(59.94, frameRateOf("60000/1001"), .001)
+        assertEquals(60.0, frameRateOf("60"), .0)
+        listOf("", "N/A", "0/0", "1/0", "-1/1", "NaN", "Infinity").forEach {
+            assertEquals(0.0, frameRateOf(it), 0.0)
+        }
+        assertEquals(TRANSCODE, mp4.copy(frameRate = 30.0).playbackMode(CAST, true))
+        assertFalse(mp4.copy(durationMs = 0, frameRate = 60.0).preferSmoothPlayback)
+        assertFalse(mp4.copy(videoCodec = "mpeg4", frameRate = 60.0).supportsSmoothPlayback)
+    }
+
+    @Test fun sourceBitrateUsesTheWholeFileAndNeedsAValidDuration() {
+        val clip = mp4.copy(size = 347_100_000, durationMs = 24_000, frameRate = 60.0)
+        assertEquals(115.7, checkNotNull(clip.sourceMbps), 0.001)
+        assertNull(clip.copy(durationMs = 0).sourceMbps)
+        assertNull(clip.copy(size = -1).sourceMbps)
+        assertTrue(clip.copy(size = 72_000_000).preferSmoothPlayback)
+        assertFalse(clip.copy(size = 71_999_999).preferSmoothPlayback)
+    }
+
+    @Test fun encoderSelectionUsesOutputSizeWithoutEnlargingSmallVideos() {
+        assertEquals(160 to 96, mp4.copy(width = 160, height = 96).encodingSize())
+        assertEquals(1280 to 720, mp4.encodingSize())
+        assertEquals(406 to 720, mp4.copy(width = 1080, height = 1920).encodingSize())
+        assertEquals(320 to 240, mp4.copy(width = 321, height = 241).encodingSize())
+        assertNull(mp4.copy(width = 0).encodingSize())
+        assertEquals(1280 to 540, mp4.copy(width = 2560, height = 1080).encodingSize())
+    }
+
+    @Test fun fractionalLastSegmentAndExactEnd() {
+        val timeline = Timeline(2 * Timeline.STEP_MS + 527)
+        assertEquals(3, timeline.count)
+        assertEquals(Timeline.STEP_MS, timeline.startMs(1))
+        assertEquals(527L, timeline.lengthMs(2))
+        assertTrue(timeline.playlist().endsWith("#EXTINF:0.527,\n2.ts\n#EXT-X-ENDLIST\n"))
+        assertEquals(2, Timeline(Timeline.STEP_MS * 2).count)
+        val padding = Timeline(Timeline.STEP_MS + 35)
+        assertEquals(1, padding.count)
+        assertEquals(Timeline.STEP_MS + 35, padding.lengthMs(0))
+        assertEquals(1, Timeline(1).count)
+        assertThrows(IllegalArgumentException::class.java) { Timeline(0) }
+    }
+
+    @Test fun formatDurations() {
+        assertEquals("0:00", clockTime(-2))
+        assertEquals("1:05", clockTime(65_944))
+        assertEquals("12:03:59", clockTime(43_439_000))
+    }
+}

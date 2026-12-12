@@ -1,0 +1,9 @@
+* text=auto
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.jar binary
+*.png binary
+*.avi binary
+*.mp4 binary
+*.mkv binary
+*.webm binary

@@ -1,0 +1,241 @@
+package dev.luma.cast.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.text.format.Formatter
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.luma.cast.R
+import dev.luma.cast.media.*
+import dev.luma.cast.network.WifiBand
+import dev.luma.cast.network.observeWifiBand
+import dev.luma.cast.playback.*
+import kotlin.math.roundToInt
+
+@Composable
+internal fun Player(state: PlayerState, controller: Controller, connect: () -> Unit, notify: () -> Unit) {
+    val video = state.video ?: return
+    var compatibility by rememberSaveable(video.uri) { mutableStateOf(video.preferSmoothPlayback) }
+    var confirmBrowser by rememberSaveable { mutableStateOf(false) }
+    val tv = state.tv ?: stringResource(R.string.tv)
+    val mode = state.mode.takeIf { state.active } ?: video.playbackMode(Destination.CAST, compatibility)
+    val start = { destination: Destination ->
+        controller.start(destination, compatibility)
+        notify()
+    }
+    Spacer(Modifier.height(10.dp))
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+        Preview(controller.reader, video.uri, Modifier.fillMaxSize(), true)
+        if (video.durationMs > 0) {
+            Text(
+                clockTime(video.durationMs),
+                Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                    .background(Ink.copy(.86f), RoundedCornerShape(8.dp)).padding(9.dp, 4.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.Medium
+            )
+        }
+    }
+    Spacer(Modifier.height(20.dp))
+    Text(video.title, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis,
+        fontSize = 25.sp, lineHeight = 31.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+    val context = LocalContext.current
+    val attributes = listOfNotNull(
+        video.extension.uppercase().takeIf { it.length in 1..6 },
+        "${video.width} × ${video.height}".takeIf { video.width > 0 },
+        video.frameRate.takeIf { it > 0 }?.let { stringResource(R.string.frame_rate, it.roundToInt()) },
+        Formatter.formatFileSize(context, video.size)
+    )
+    Text(attributes.joinToString("   ·   "), Modifier.fillMaxWidth(), fontSize = 14.sp, color = Muted)
+    val band by remember(context) { observeWifiBand(context.applicationContext) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val rates = listOfNotNull(
+        video.sourceMbps?.let { stringResource(R.string.source_bitrate, it) },
+        when (band) {
+            WifiBand.GHZ_2_4 -> stringResource(R.string.wifi_24)
+            WifiBand.GHZ_5 -> stringResource(R.string.wifi_5)
+            WifiBand.GHZ_6 -> stringResource(R.string.wifi_6)
+            null -> null
+        }
+    )
+    if (rates.isNotEmpty()) {
+        Text(rates.joinToString("   ·   "), Modifier.fillMaxWidth().padding(top = 4.dp),
+            fontSize = 14.sp, color = Muted)
+    }
+    Spacer(Modifier.height(24.dp))
+
+    when (state.phase) {
+        Phase.IDLE -> {
+            if (state.link == Link.CONNECTED) {
+                Primary(stringResource(R.string.watch, tv), Symbol.Cast) { start(Destination.CAST) }
+            } else if (state.link == Link.CONNECTING || state.link == Link.RECONNECTING) {
+                Row(Modifier.heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(stringResource(if (state.link == Link.CONNECTING) R.string.connecting else R.string.reconnecting))
+                }
+            } else if (state.link == Link.UNAVAILABLE) {
+                Text(stringResource(R.string.no_cast), color = Muted)
+                Spacer(Modifier.height(12.dp))
+                Primary(stringResource(R.string.open_browser), Symbol.Browser) { confirmBrowser = true }
+            } else {
+                Primary(stringResource(R.string.connect_tv), Symbol.Cast, connect)
+            }
+            if (state.link != Link.UNAVAILABLE) {
+                Spacer(Modifier.height(6.dp))
+                TextButton({ confirmBrowser = true }) {
+                    Glyph(Symbol.Browser, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text(stringResource(R.string.open_browser), fontSize = 15.sp)
+                }
+            }
+            Spacer(Modifier.height(23.dp))
+            Surface(shape = RoundedCornerShape(20.dp), color = Panel,
+                onClick = { compatibility = !compatibility }) {
+                Column(Modifier.padding(18.dp, 12.dp, 18.dp, 18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(if (video.supportsSmoothPlayback) R.string.smooth else R.string.compatibility), Modifier.weight(1f),
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Switch(checked = compatibility, onCheckedChange = { compatibility = it })
+                    }
+                    val details = if (video.supportsSmoothPlayback) {
+                        stringResource(R.string.smooth_detail, video.frameRate.roundToInt())
+                    } else stringResource(R.string.compat_detail)
+                    Text(details, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            }
+        }
+        Phase.READING -> Unit
+        Phase.PREPARING -> {
+            Text(stringResource(if (mode == Mode.MP4 || mode == Mode.WEBM) R.string.preparing else mode.text()),
+                fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(15.dp))
+            val progress = state.fraction
+            if (progress != null) {
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Text("${(progress * 100).toInt()}%", color = Muted)
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(16.dp))
+            TextButton({ controller.stop() }) { Text(stringResource(R.string.cancel)) }
+        }
+        Phase.SHARING -> {
+            val url = state.browserUrl ?: return
+            Text(stringResource(R.string.sharing), fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(url, Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(14.dp),
+                fontFamily = FontFamily.Monospace, fontSize = 17.sp, color = Lilac, textAlign = TextAlign.Center)
+            TextButton({
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(context.getString(R.string.app_name), url))
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+            }) { Text(stringResource(R.string.copy)) }
+            Text(stringResource(R.string.link_info), color = Muted, lineHeight = 21.sp, fontSize = 15.sp)
+            Spacer(Modifier.height(20.dp))
+            Primary(stringResource(R.string.stop_link), Symbol.Stop) { controller.stop() }
+        }
+        else -> Controls(state, mode, tv, controller)
+    }
+    if (confirmBrowser) {
+        AlertDialog(
+            onDismissRequest = { confirmBrowser = false },
+            title = { Text(stringResource(R.string.browser)) },
+            text = { Text(stringResource(R.string.browser_confirm), color = Muted, lineHeight = 23.sp) },
+            confirmButton = {
+                TextButton({ confirmBrowser = false; start(Destination.BROWSER) }) { Text(stringResource(R.string.start_link)) }
+            },
+            dismissButton = {
+                TextButton({ confirmBrowser = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+}
+
+private fun Mode.text() = when (this) {
+    Mode.MP4, Mode.WEBM -> R.string.direct
+    Mode.REMUX -> R.string.remux
+    Mode.AUDIO -> R.string.audio
+    Mode.TRANSCODE -> R.string.convert
+    Mode.SMOOTH -> R.string.smooth
+}
+
+@Composable
+private fun Controls(state: PlayerState, mode: Mode, tv: String, controller: Controller) {
+    val waiting = state.recovering || state.phase == Phase.BUFFERING || state.link != Link.CONNECTED
+    val paused = state.phase == Phase.PAUSED
+    val label = when {
+        state.recovering || state.link == Link.RECONNECTING -> stringResource(R.string.reconnecting)
+        waiting -> stringResource(R.string.buffering)
+        paused -> stringResource(R.string.paused, tv)
+        else -> stringResource(R.string.playing, tv)
+    }
+    Text(label, color = Lilac, fontWeight = FontWeight.Medium, fontSize = 17.sp, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(5.dp))
+    Text(stringResource(mode.text()), fontSize = 13.sp, color = Muted)
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val duration = state.duration.coerceAtLeast(1)
+    val fraction = scrub ?: (state.position.toFloat() / duration).coerceIn(0f, 1f)
+    Slider(
+        value = fraction, onValueChange = { scrub = it },
+        onValueChangeFinished = {
+            scrub?.let { controller.seek((duration * it).toLong()) }
+            scrub = null
+        },
+        enabled = !waiting && state.duration > 0, modifier = Modifier.fillMaxWidth()
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(clockTime((duration * fraction).toLong()), color = Muted, fontSize = 14.sp)
+        Text(clockTime(state.duration), color = Muted, fontSize = 14.sp)
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(25.dp)) {
+        val rewind = stringResource(R.string.rewind)
+        IconButton({ controller.seek(state.position - 10_000) }, enabled = !waiting && state.duration > 0,
+            modifier = Modifier.semantics { contentDescription = rewind }) {
+            Glyph(Symbol.ArrowLeft10, modifier = Modifier.size(30.dp))
+        }
+        val toggle = stringResource(if (paused) R.string.play else R.string.pause)
+        Surface(onClick = controller::toggle, enabled = !waiting, color = Lilac, shape = CircleShape,
+            modifier = Modifier.size(74.dp).semantics { contentDescription = toggle }) {
+            Box(contentAlignment = Alignment.Center) {
+                when {
+                    waiting -> CircularProgressIndicator(Modifier.size(29.dp), color = Ink, strokeWidth = 3.dp)
+                    paused -> Icon(Icons.Default.PlayArrow, null, Modifier.size(42.dp), tint = Ink)
+                    else -> Glyph(Symbol.Pause, Ink, Modifier.size(33.dp))
+                }
+            }
+        }
+        val forward = stringResource(R.string.forward)
+        IconButton({ controller.seek(state.position + 10_000) }, enabled = !waiting && state.duration > 0,
+            modifier = Modifier.semantics { contentDescription = forward }) {
+            Glyph(Symbol.ArrowRight10, modifier = Modifier.size(30.dp))
+        }
+    }
+    Spacer(Modifier.height(15.dp))
+    TextButton({ controller.stop() }) {
+        Glyph(Symbol.Stop, Peach, Modifier.size(20.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.stop), color = Peach, fontSize = 16.sp)
+    }
+}
