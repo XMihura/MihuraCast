@@ -10,9 +10,9 @@ MihuraCast plays videos stored on an Android phone on a TV. The interface follow
 
 [Download the signed APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) · [Release notes](https://github.com/XMihura/MihuraCast/releases/tag/v1.0.0-alpha.1) · [SHA-256](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk.sha256)
 
-Install **MihuraCast Alpha** on the phone. It has its own icon and storage and can coexist with Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. Sign in with a GitHub account that has access to this repository.
+Install **MihuraCast Alpha** on the phone. It has its own icon and storage and can coexist with Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. The signed APK is available without a GitHub account.
 
-**En español** · [Descarga la Alpha](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) e instálala en el móvil sin quitar ninguna otra versión. Necesitas Android 8 o posterior de 64 bits y acceso al repositorio. Conecta ambos dispositivos a la misma red de confianza y elige un vídeo.
+**En español** · [Descarga la Alpha](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) e instálala en el móvil sin quitar ninguna otra versión. Necesitas Android 8 o posterior de 64 bits. Puedes descargar el APK sin iniciar sesión en GitHub. Conecta ambos dispositivos a la misma red de confianza y elige un vídeo.
 
 - **Conectar** abre Google Cast. Elige una pantalla y pulsa **Ver en**.
 - **Usar navegador o reproductor** crea un enlace temporal. En la tele, abre el enlace de **Navegador** o usa el de **Reproductor** en una app que acepte una dirección de red, como VLC.
