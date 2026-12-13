@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.FFprobeKit
 import com.arthenica.ffmpegkit.ReturnCode
 import dev.luma.cast.media.*
 import kotlinx.coroutines.*
@@ -33,7 +34,13 @@ class MediaTest {
                 instrumentation.context.assets.open("$name.$ext").use { it.copyTo(out) }
             }
             val video = VideoReader(context).inspect(uri)
-            if (name == "tracks") {
+            if (name == "ultra") {
+                assertEquals(3840, video.width)
+                assertEquals("yuv420p10le", video.pixelFormat)
+            } else if (name == "multitrack") {
+                assertEquals(320, video.width)
+                assertEquals(23_023L, video.durationMs)
+            } else if (name == "tracks") {
                 assertEquals(320, video.width)
                 assertTrue(video.durationMs in 3_900L..4_200L)
             } else {
@@ -86,6 +93,146 @@ class MediaTest {
                 val boxes = bytes.toString(Charsets.ISO_8859_1)
                 assertTrue(boxes.indexOf("moov") in 0 until boxes.indexOf("mdat"))
                 assertDecodes(bytes, "mp4")
+            }
+        }
+    }
+
+    @Test fun originalHevcFramesSurviveSeeking() = runBlocking {
+        sample("mkv", "ultra") { video ->
+            prepare(video, Destination.CAST) { stream ->
+                assertEquals("movie.mpd", stream.path)
+                suspend fun bytes(name: String) = checkNotNull(stream.resource(name)).open(0).use { it.readBytes() }
+                val mpd = bytes(stream.path).decodeToString()
+                assertTrue(mpd, "hvc1." in mpd || "hev1." in mpd)
+                val file = File.createTempFile("joined", ".mp4", context.cacheDir)
+                try {
+                    val last = bytes("0-4.m4s")
+                    file.outputStream().use { out ->
+                        out.write(bytes("0-init.m4s"))
+                        for (i in 0..3) out.write(bytes("0-$i.m4s"))
+                        out.write(last)
+                    }
+                    val decode = FFmpegKit.executeWithArguments(arrayOf(
+                        "-v", "error", "-xerror", "-err_detect", "explode", "-abort_on", "empty_output_stream",
+                        "-i", file.path, "-f", "null", "-"
+                    ))
+                    assertTrue(decode.allLogsAsString, ReturnCode.isSuccess(decode.returnCode))
+                    assertEquals(576, decode.getAllStatistics(3000).last().videoFrameNumber)
+                    val errors = decode.getAllLogsAsString(3000)
+                    assertTrue(errors, errors.isBlank())
+                    val extractor = android.media.MediaExtractor()
+                    try {
+                        extractor.setDataSource(file.path)
+                        extractor.selectTrack(0)
+                        assertEquals(3840, extractor.getTrackFormat(0).getInteger("width"))
+                    } finally { extractor.release() }
+                    // Check the actual fragment clocks. MediaExtractor's sequential reader
+                    // accumulates rounding in sample durations instead of consulting tfdt.
+                    val probe = FFprobeKit.executeWithArguments(arrayOf("-v", "error", "-select_streams", "v",
+                        "-show_entries", "packet=pts", "-of", "csv=p=0", file.path))
+                    val timestamps = probe.getAllLogsAsString(3000).lineSequence().mapNotNull { it.trim().toLongOrNull() }
+                        .sorted().toList()
+                    assertEquals(576, timestamps.size)
+                    timestamps.forEachIndexed { i, time ->
+                        assertEquals("Display time at frame $i", i * (1000.0 / 24), time.toDouble(), 0.5)
+                    }
+                } finally { file.delete() }
+            }
+        }
+    }
+
+    @Test fun reconnectReusesPreparedAudioAndUpdatesCaptionsSeparately() = runBlocking {
+        sample("mkv", "multitrack") { video ->
+            val reader = VideoReader(context)
+            assertTrue(reader.stillAvailable(video))
+            assertFalse(reader.stillAvailable(video.copy(size = video.size + 1)))
+            assertFalse(reader.stillAvailable(video.copy(modified = video.modified + 1)))
+            val cache = PreparedCache(context.cacheDir, this)
+            val dir = cache.acquire(video, Mode.AUDIO)
+            try {
+                val original = MediaStream.prepare(context, video, Mode.AUDIO, Destination.CAST, dir, this) {}
+                val last = checkNotNull(original.resource("1-5.m4s"))
+                assertFalse(dir.resolve("movie.mp4").exists())
+                assertFalse(dir.resolve("dash/1").exists())
+                val segment = dir.resolve("dash/5/chunk-stream1-00001.m4s")
+                val marker = System.currentTimeMillis() - 60_000
+                assertTrue(segment.setLastModified(marker))
+                val stamp = segment.lastModified()
+                cache.release(dir, video, Mode.AUDIO, completed = true)
+                val resumed = cache.acquire(video, Mode.AUDIO)
+                val next = MediaStream.prepare(context, video, Mode.AUDIO, Destination.CAST, resumed, this) {}
+                assertEquals(last.length, checkNotNull(next.resource("1-5.m4s")).length)
+                assertEquals(stamp, segment.lastModified())
+                assertNull(next.resource(CAPTION_FILE))
+                val track = video.subtitles.single()
+                // Exercise the sequential fallback used for tracks without usable Matroska cues.
+                val fallback = track.copy(codec = "srt")
+                next.captions = prepareCaptions(context, video.copy(subtitles = listOf(fallback)), fallback)
+                val text = next.resource(CAPTION_FILE)!!.open(0).bufferedReader().use { it.readText() }
+                assertTrue("¡Segundo!" in text)
+                next.captions = null
+                assertNull(next.resource(CAPTION_FILE))
+            } finally {
+                cache.clear()
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun indexedMovieSeeksAndSwitchesAudioWithoutReencodingVideo() = runBlocking {
+        // 23.976 fps with B frames, two-second GOPs, English AC-3 at 400 Hz and Spanish AAC at 800 Hz.
+        sample("mkv", "multitrack") { video ->
+            assertEquals(listOf("en", "es"), video.audioTracks.map { it.language })
+            assertEquals("Doblaje", video.audioTracks.last().title)
+            val text = checkNotNull(video.indexed(context) { subtitles(3) }).decodeToString()
+            assertTrue("00:00:06.345 --> 00:00:07.542\n¡Segundo!" in text)
+            assertTrue("¡Último!" in text)
+            for ((n, track) in video.audioTracks.withIndex()) {
+                val selected = video.withAudio(track)
+                assertEquals(if (n == 0) Mode.AUDIO else Mode.REMUX, selected.playbackMode(Destination.CAST))
+                prepare(selected, Destination.CAST) { stream ->
+                    assertEquals("movie.mpd", stream.path)
+                    suspend fun bytes(name: String) = checkNotNull(stream.resource(name)).open(0).use { it.readBytes() }
+                    val mpd = bytes(stream.path).decodeToString()
+                    assertTrue("avc1." in mpd && "mp4a." in mpd && "PT23.023S" in mpd)
+                    assertNull(stream.resource("../0-0.m4s"))
+                    assertNull(stream.resource("1-6.m4s"))
+                    val last = bytes("0-5.m4s")
+                    assertArrayEquals(last, bytes("0-5.m4s"))
+                    for (id in 0..1) {
+                        val part = File.createTempFile("joined", ".mp4", context.cacheDir)
+                        val pcm = File.createTempFile("tone", ".raw", context.cacheDir)
+                        try {
+                            part.outputStream().use { out ->
+                                out.write(bytes("$id-init.m4s"))
+                                for (i in 0..5) out.write(bytes("$id-$i.m4s"))
+                            }
+                            val output = if (id == 0) arrayOf("-f", "null", "-")
+                                else arrayOf("-ac", "1", "-ar", "8000", "-f", "s16le", pcm.path)
+                            val decoded = FFmpegKit.executeWithArguments(arrayOf("-y", "-v", "error", "-xerror",
+                                "-abort_on", "empty_output_stream", "-i", part.path) + output)
+                            assertTrue(decoded.allLogsAsString, ReturnCode.isSuccess(decoded.returnCode))
+                            if (id == 0) {
+                                val extractor = android.media.MediaExtractor()
+                                try {
+                                    extractor.setDataSource(part.path)
+                                    extractor.selectTrack(0)
+                                    var frames = 0
+                                    while (extractor.sampleTime >= 0) {
+                                        frames++
+                                        extractor.advance()
+                                    }
+                                    assertEquals(552, frames)
+                                } finally { extractor.release() }
+                            } else {
+                                val samples = pcm.readBytes()
+                                assertTrue(samples.size / 16000.0 in 22.9..23.2)
+                                val hz = (16001 until 32000 step 2).count { samples[it] >= 0 && samples[it - 2] < 0 }
+                                assertEquals(if (n == 0) 400.0 else 800.0, hz.toDouble(), 3.0)
+                            }
+                        } finally { part.delete(); pcm.delete() }
+                    }
+                }
             }
         }
     }
@@ -194,9 +341,12 @@ class MediaTest {
                 try {
                     resolver.openOutputStream(uri)!!.use { it.write(bytes) }
                     val captions = prepareCaptions(context, video, external = uri)
-                    prepare(video, Destination.BROWSER, PlaybackOptions(speed = 1.5, captions = captions)) { stream ->
+                    val style = SubtitleStyle(SubtitlePreset.HIGH_CONTRAST, SubtitleSize.SMALL)
+                    prepare(video, Destination.BROWSER, PlaybackOptions(speed = 1.5, captions = captions, subtitleStyle = style)) { stream ->
                         val page = stream.resource("")!!.open(0).bufferedReader().use { it.readText() }
                         assertTrue("./captions.vtt" in page && "1.5\" selected" in page)
+                        assertTrue("video::cue{color:#FFFFFF;background-color:#000" in page)
+                        assertTrue("font-size:80%;font-weight:bold;text-shadow:none" in page)
                         assertFalse("Mihura subtitles" in page)
                         val body = stream.resource(CAPTION_FILE)!!.open(0).bufferedReader().use { it.readText() }
                         assertTrue("$ext cue text", "¡Qué tal!" in body && "Segunda línea" in body)

@@ -82,7 +82,8 @@ internal fun ProfileControl(video: Video, profile: Profile, suggested: Profile, 
 }
 
 private enum class Tool(val title: Int, val tint: Color) {
-    CAPTIONS(R.string.subtitles, Cyan), ROTATE(R.string.rotation, Pink), SPEED(R.string.speed, Signal)
+    CAPTIONS(R.string.subtitles, Cyan), ROTATE(R.string.rotation, Pink), SPEED(R.string.speed, Signal),
+    AUDIO(R.string.audio_track, Green)
 }
 
 @Composable
@@ -124,7 +125,40 @@ private fun Choice(text: String, checked: Boolean, tint: Color, detail: String? 
 }
 
 @Composable
+private fun AudioChoices(video: Video, controller: Controller, dismiss: () -> Unit) {
+    video.audioTracks.forEachIndexed { n, track ->
+        val language = if (track.language == "und") "" else Locale.forLanguageTag(track.language).displayName
+        val name = language.ifBlank { track.title.ifBlank { stringResource(R.string.captions_track, n + 1) } }
+        val details = listOfNotNull(track.title.takeIf { it.isNotBlank() && it != name },
+            track.codec.uppercase(), if (track.channels > 0) stringResource(R.string.channels, track.channels) else null,
+            "#${n + 1}").joinToString(" · ")
+        Choice(name.replaceFirstChar { it.titlecase() }, track == video.selectedAudio, Green, details) {
+            controller.chooseAudio(track)
+            dismiss()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun CaptionChoices(state: PlayerState, controller: Controller, dismiss: () -> Unit) {
+    var styling by rememberSaveable { mutableStateOf(false) }
+    PrimaryTabRow(selectedTabIndex = if (styling) 1 else 0, containerColor = Panel, contentColor = Cyan) {
+        Tab(selected = !styling, onClick = { styling = false }, unselectedContentColor = Muted,
+            text = { Text(stringResource(R.string.subtitle_tracks)) })
+        Tab(selected = styling, onClick = { styling = true }, unselectedContentColor = Muted,
+            text = { Text(stringResource(R.string.subtitle_style)) })
+    }
+    Spacer(Modifier.height(14.dp))
+    if (styling) {
+        SubtitleStylePicker(state.options.subtitleStyle, state.canChangeTracks, controller::setSubtitleStyle)
+    } else {
+        Column(Modifier.selectableGroup()) { CaptionTracks(state, controller, dismiss) }
+    }
+}
+
+@Composable
+private fun CaptionTracks(state: PlayerState, controller: Controller, dismiss: () -> Unit) {
     val video = state.video ?: return
     val selected = state.options.captions?.track
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -133,7 +167,8 @@ private fun CaptionChoices(state: PlayerState, controller: Controller, dismiss: 
             dismiss()
         }
     }
-    Choice(stringResource(R.string.captions_off), selected == null, Cyan) {
+    val visible = selected != null && state.options.showCaptions
+    Choice(stringResource(R.string.captions_off), !visible, Cyan) {
         controller.chooseCaptions()
         dismiss()
     }
@@ -142,13 +177,17 @@ private fun CaptionChoices(state: PlayerState, controller: Controller, dismiss: 
         val name = lang.ifBlank { track.title.ifBlank { stringResource(R.string.captions_track, n + 1) } }
         val detail = listOfNotNull(track.title.takeIf { it.isNotBlank() && it != name },
             track.codec.uppercase(), "#${n + 1}").joinToString(" · ")
-        Choice(name.replaceFirstChar { it.titlecase() }, track == selected, Cyan, detail) {
+        Choice(name.replaceFirstChar { it.titlecase() }, visible && track == selected, Cyan, detail) {
             if (track != selected) controller.chooseCaptions(track)
+            else if (!visible) controller.toggleCaptions()
             dismiss()
         }
     }
     if (selected != null && selected.index == null) {
-        Choice(selected.title, true, Cyan) { dismiss() }
+        Choice(selected.title, visible, Cyan) {
+            if (!visible) controller.toggleCaptions()
+            dismiss()
+        }
     }
     if (video.subtitles.isEmpty() || video.hasBitmapSubtitles) {
         Text(stringResource(if (video.hasBitmapSubtitles) R.string.captions_pictures else R.string.captions_empty),
@@ -165,38 +204,43 @@ private fun CaptionChoices(state: PlayerState, controller: Controller, dismiss: 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlaybackKeys(state: PlayerState, controller: Controller, enabled: Boolean = true) {
+    val video = state.video ?: return
     val options = state.options
-    val selected = options.captions?.track
+    val selected = options.captions?.track?.takeIf { options.showCaptions }
     var open by rememberSaveable { mutableStateOf<Tool?>(null) }
     val numbers = remember(Locale.getDefault()) { NumberFormat.getNumberInstance() }
     fun speed(rate: Double) = numbers.format(rate) + "×"
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!state.active) {
-            val cc = when {
-                state.loadingCaptions -> "…"
-                selected == null -> "—"
-                selected.language != "und" -> selected.language.substringBefore('-').uppercase()
-                selected.index == null -> selected.codec.uppercase()
-                else -> "#${state.video?.subtitles?.indexOf(selected)?.plus(1)}"
+        if (video.audioTracks.size > 1) {
+            val track = checkNotNull(video.selectedAudio)
+            val label = when {
+                state.switchingAudio -> "…"
+                track.language != "und" -> track.language.substringBefore('-').uppercase()
+                else -> "#${video.audioTracks.indexOf(track) + 1}"
             }
-            val status = when {
-                state.loadingCaptions -> stringResource(R.string.captions_load)
-                selected == null -> stringResource(R.string.captions_off)
-                else -> selected.title.ifBlank { cc }
-            }
-            Key(R.string.subtitles, Cyan, "CC $cc", status = status) { open = Tool.CAPTIONS }
-            Key(R.string.rotation, Pink, "${options.rotation}°") { open = Tool.ROTATE }
-        } else if (selected != null) {
-            Key(R.string.subtitles, Cyan, if (options.showCaptions) "CC ✓" else "CC —", enabled,
-                stringResource(if (options.showCaptions) R.string.captions_hide else R.string.captions_on)) {
-                controller.toggleCaptions()
-            }
+            Key(R.string.audio_track, Green, label, enabled && state.canChangeTracks && !state.loadingCaptions,
+                status = track.title.ifBlank { label }) { open = Tool.AUDIO }
         }
+        val cc = when {
+            state.loadingCaptions -> "…"
+            selected == null -> "—"
+            selected.language != "und" -> selected.language.substringBefore('-').uppercase()
+            selected.index == null -> selected.codec.uppercase()
+            else -> "#${video.subtitles.indexOf(selected) + 1}"
+        }
+        val status = when {
+            state.loadingCaptions -> stringResource(R.string.captions_load)
+            selected == null -> stringResource(R.string.captions_off)
+            else -> selected.title.ifBlank { cc }
+        }
+        Key(R.string.subtitles, Cyan, if (video.audioTracks.size > 1) cc else "CC $cc",
+            enabled && state.canChangeTracks, status = status) { open = Tool.CAPTIONS }
+        if (!state.active) Key(R.string.rotation, Pink, "${options.rotation}°") { open = Tool.ROTATE }
         Key(R.string.speed, Signal, speed(options.speed), enabled) { open = Tool.SPEED }
         if (state.active) Key(R.string.stop, Coral) { controller.stop() }
     }
     val tool = open ?: return
-    if (!enabled || (state.active && tool != Tool.SPEED)) return
+    if (state.active && tool == Tool.ROTATE) return
     val close = { open = null }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Panel, contentColor = Light, shape = KeyShape, dragHandle = null) {
@@ -206,10 +250,13 @@ internal fun PlaybackKeys(state: PlayerState, controller: Controller, enabled: B
                 Section("20${tool.ordinal + 1}", tool.title, tool.tint, Modifier.weight(1f))
                 IconButton(close) { Icon(Icons.Filled.Close, stringResource(R.string.dismiss)) }
             }
-            HorizontalDivider(color = Rule)
-            Spacer(Modifier.height(10.dp))
-            Column(Modifier.selectableGroup()) {
+            if (tool != Tool.CAPTIONS) {
+                HorizontalDivider(color = Rule)
+                Spacer(Modifier.height(10.dp))
+            }
+            Column(if (tool == Tool.CAPTIONS) Modifier else Modifier.selectableGroup()) {
                 when (tool) {
+                    Tool.AUDIO -> AudioChoices(video, controller, close)
                     Tool.CAPTIONS -> CaptionChoices(state, controller, close)
                     Tool.SPEED -> {
                         playbackSpeeds.forEach { rate ->

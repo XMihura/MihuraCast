@@ -43,6 +43,12 @@
     <string name="direct">Direct play</string>
     <string name="remux">Repackaging as MP4</string>
     <string name="audio">Converting audio</string>
+    <string name="audio_track">Audio</string>
+    <string name="channels">%1$d ch</string>
+    <string name="switch_audio">Preparing audio track…</string>
+    <string name="aac_stereo">Original video · Stereo AAC</string>
+    <string name="original_video">Original video</string>
+    <string name="h264_video">H.264 video</string>
     <string name="convert">Converting to H.264</string>
     <string name="compatibility">Compatibility mode</string>
     <string name="frame_rate">%1$d fps</string>
@@ -73,6 +79,17 @@
     <string name="tv">TV</string>
     <string name="speed">Speed</string>
     <string name="subtitles">Subtitles</string>
+    <string name="subtitle_tracks">Tracks</string>
+    <string name="subtitle_style">Style</string>
+    <string name="subtitle_sample">Just one more scene.</string>
+    <string name="subtitle_classic">Classic</string>
+    <string name="subtitle_tarantino" translatable="false">Tarantino</string>
+    <string name="subtitle_ice">Ice blue</string>
+    <string name="subtitle_boxed">High contrast</string>
+    <string name="subtitle_size">Text size</string>
+    <string name="subtitle_small">Small</string>
+    <string name="subtitle_large">Large</string>
+    <string name="subtitle_saved">Saved for all videos. Appearance may vary by TV.</string>
     <string name="rotation">Rotate</string>
     <string name="source_angle">Original</string>
     <string name="captions_off">Off</string>
@@ -82,8 +99,6 @@
     <string name="captions_empty">No embedded text tracks</string>
     <string name="captions_track">Track %1$d</string>
     <string name="captions_load">Reading subtitles…</string>
-    <string name="captions_on">Show subtitles</string>
-    <string name="captions_hide">Hide subtitles</string>
     <string name="rotation_hint">Rotate clockwise on your TV. Turning the picture requires conversion up to 720p. The original file stays intact.</string>
     <string name="rotation_info">Rotating requires conversion to H.264, up to 720p and 30 fps.</string>
     <string name="normal">Normal</string>

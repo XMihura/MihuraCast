@@ -3,6 +3,10 @@ package dev.luma.cast.media
 import java.util.Locale
 import kotlin.math.roundToInt
 
+data class AudioTrack(
+    val index: Int, val language: String, val title: String, val codec: String, val channels: Int,
+)
+
 data class Video(
     val uri: String,
     val name: String,
@@ -19,11 +23,22 @@ data class Video(
     val hasBitmapSubtitles: Boolean = false,
     val swapsAxes: Boolean = false,
     val audioChannels: Int = 0,
+    val audioTracks: List<AudioTrack> = emptyList(),
+    val audioIndex: Int? = audioTracks.firstOrNull()?.index,
+    val modified: Long = 0,
 ) {
+    val selectedAudio get() = audioTracks.firstOrNull { it.index == audioIndex }
+
+    fun withAudio(track: AudioTrack): Video {
+        require(track in audioTracks)
+        return copy(audioIndex = track.index, audioCodec = track.codec, audioChannels = track.channels)
+    }
+
     val extension get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     val title get() = name.substringBeforeLast('.').ifBlank { name }
     val sourceMbps: Double? get() = if (size > 0 && durationMs > 0) size / 125.0 / durationMs else null
-    val supportsSmoothPlayback get() = frameRate in 49.0..60.5 && durationMs > 0 &&
+    // Media3 Transformer picks its own audio stream. Only offer it for unambiguous sources.
+    val supportsSmoothPlayback get() = audioTracks.size <= 1 && frameRate in 49.0..60.5 && durationMs > 0 &&
         width > 0 && height > 0 && "mp4" in format.split(',') &&
         videoCodec in setOf("h264", "hevc") && audioCodec in setOf(null, "aac") && audioChannels <= 2
 
@@ -121,7 +136,8 @@ fun Video.playbackMode(
     if (!h264 && !hevc) return Mode.TRANSCODE
     if (audioChannels > 2 || audioCodec !in setOf(null, "aac", "mp3") ||
         (destination == Destination.BROWSER && audioCodec == "mp3")) return Mode.AUDIO
-    if ("mp4" in formats && extension !in setOf("mov", "qt")) return Mode.MP4
+    // A receiver can choose its own default track when given a multi-audio file directly.
+    if ("mp4" in formats && extension !in setOf("mov", "qt") && audioTracks.size <= 1) return Mode.MP4
     return Mode.REMUX
 }
 

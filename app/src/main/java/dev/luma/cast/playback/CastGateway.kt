@@ -6,10 +6,13 @@ import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.*
 import com.google.android.gms.cast.framework.*
+import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import dev.luma.cast.media.MediaStream
 import dev.luma.cast.media.CAPTION_FILE
 import dev.luma.cast.media.PlaybackOptions
+import dev.luma.cast.media.SubtitleEdge
+import dev.luma.cast.media.SubtitleStyle
 import dev.luma.cast.media.Receiver
 import dev.luma.cast.media.receiverType
 import dev.luma.cast.media.Video
@@ -24,12 +27,65 @@ class MihuraCastOptions : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions = CastOptions.Builder()
         .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
         .setEnableReconnectionService(true)
+        // The stream service owns one media session and the foreground notification.
+        .setCastMediaOptions(CastMediaOptions.Builder().setNotificationOptions(null)
+            .setMediaSessionEnabled(false).build())
         .build()
 
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }
 
 enum class Link { INITIALIZING, UNAVAILABLE, READY, CONNECTING, CONNECTED, RECONNECTING }
+
+internal fun SubtitleStyle.castStyle() = TextTrackStyle().apply {
+    fontScale = size.scale
+    foregroundColor = preset.foreground
+    // Cast treats ARGB zero as "unspecified". Transparent white explicitly clears a previous box.
+    backgroundColor = if (preset.boxed) android.graphics.Color.BLACK else 0x00FFFFFF
+    windowType = TextTrackStyle.WINDOW_TYPE_NONE
+    fontGenericFamily = TextTrackStyle.FONT_FAMILY_SANS_SERIF
+    fontStyle = if (preset.bold) TextTrackStyle.FONT_STYLE_BOLD else TextTrackStyle.FONT_STYLE_NORMAL
+    edgeColor = android.graphics.Color.BLACK
+    edgeType = when (preset.edge) {
+        SubtitleEdge.OUTLINE -> TextTrackStyle.EDGE_TYPE_OUTLINE
+        SubtitleEdge.SHADOW -> TextTrackStyle.EDGE_TYPE_DROP_SHADOW
+        SubtitleEdge.NONE -> TextTrackStyle.EDGE_TYPE_NONE
+    }
+}
+
+internal fun castLoadRequest(
+    video: Video, stream: MediaStream, baseUrl: String, options: PlaybackOptions,
+    point: ResumePoint, request: Long,
+): MediaLoadRequestData {
+    val url = "$baseUrl/${stream.path}?v=$request"
+    val info = MediaInfo.Builder(url)
+        .setContentUrl(url)
+        .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+        .setContentType(stream.mime)
+        .setMetadata(MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
+            putString(MediaMetadata.KEY_TITLE, video.title)
+        })
+    if (video.durationMs > 0) info.setStreamDuration(video.durationMs)
+    val track = options.captions?.track
+    if (track != null) {
+        info.setTextTrackStyle(options.subtitleStyle.castStyle())
+        info.setMediaTracks(listOf(MediaTrack.Builder(CastGateway.TEXT_TRACK, MediaTrack.TYPE_TEXT)
+            .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+            .setContentId("$baseUrl/$CAPTION_FILE?v=$request")
+            .setContentType("text/vtt")
+            .setLanguage(track.language)
+            .setName("CC")
+            .build()))
+    }
+    if (stream.path.endsWith(".m3u8")) {
+        info.setHlsSegmentFormat(HlsSegmentFormat.TS)
+        info.setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
+    }
+    val load = MediaLoadRequestData.Builder().setMediaInfo(info.build())
+        .setCurrentTime(point.positionMs).setAutoplay(!point.paused).setPlaybackRate(options.speed)
+    if (track != null) load.setActiveTrackIds(if (options.showCaptions) longArrayOf(CastGateway.TEXT_TRACK) else longArrayOf())
+    return load.build()
+}
 
 interface CastEvents {
     val recovering: Boolean
@@ -53,6 +109,8 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
     private var generation = 0L
     private var currentUrl: String? = null
     private var playingOurVideo = false
+    internal var loadedSubtitleStyle: SubtitleStyle? = null
+        private set
 
     fun initialize(context: Context) {
         try {
@@ -158,39 +216,28 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         else -> false
     }
 
+    internal fun reserve() { owner = device }
+
+    internal fun readyToLoad() = client != null && device?.let { owner?.isSameDevice(it) } == true
+
+    internal fun playhead(fallback: ResumePoint): ResumePoint {
+        val remote = client ?: return fallback
+        if (!ownsMedia()) return fallback
+        val now = remote.approximateStreamPosition
+        return ResumePoint(if (now >= 0) now else fallback.positionMs, remote.isPaused)
+    }
+
     internal fun load(video: Video, stream: MediaStream, baseUrl: String, options: PlaybackOptions, point: ResumePoint) {
         val remote = checkNotNull(client)
         val request = ++generation
         if (currentUrl == null) owner = checkNotNull(device)
-        val url = "$baseUrl/${stream.path}"
+        // Distinguish a track change from the previous LOAD, including late IDLE callbacks.
+        val load = castLoadRequest(video, stream, baseUrl, options, point, request)
+        val url = checkNotNull(load.mediaInfo).contentId
         currentUrl = url
         playingOurVideo = false
-        val info = MediaInfo.Builder(url)
-            .setContentUrl(url)
-            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-            .setContentType(stream.mime)
-            .setMetadata(MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
-                putString(MediaMetadata.KEY_TITLE, video.title)
-            })
-        if (video.durationMs > 0) info.setStreamDuration(video.durationMs)
-        val track = options.captions?.track
-        if (track != null) {
-            info.setMediaTracks(listOf(MediaTrack.Builder(TEXT_TRACK, MediaTrack.TYPE_TEXT)
-                .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
-                .setContentId("$baseUrl/$CAPTION_FILE")
-                .setContentType("text/vtt")
-                .setLanguage(track.language)
-                .setName("CC")
-                .build()))
-        }
-        if (stream.path.endsWith(".m3u8")) {
-            info.setHlsSegmentFormat(HlsSegmentFormat.TS)
-            info.setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
-        }
-        val load = MediaLoadRequestData.Builder().setMediaInfo(info.build())
-            .setCurrentTime(point.positionMs).setAutoplay(!point.paused).setPlaybackRate(options.speed)
-        if (track != null) load.setActiveTrackIds(activeTracks(options.showCaptions))
-        remote.load(load.build())
+        loadedSubtitleStyle = options.captions?.let { options.subtitleStyle }
+        remote.load(load)
             .setResultCallback { result ->
                 if (generation == request && currentUrl == url && client === remote) {
                     if (result.status.isSuccess) {
@@ -208,16 +255,36 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         client?.let { if (it.isPaused) it.play() else it.pause() }
     }
 
+    internal fun setPlaying(playing: Boolean) {
+        if (!ownsMedia()) return
+        client?.let { if (playing) it.play() else it.pause() }
+    }
+
+    internal fun volume(change: Int = 0): Int? {
+        if (!ownsMedia()) return null
+        val session = framework?.sessionManager?.currentCastSession ?: return null
+        return runCatching {
+            val current = session.volume
+            if (current !in 0.0..1.0) return null
+            val next = (current + change * 0.05).coerceIn(0.0, 1.0)
+            if (change != 0) session.volume = next
+            (next * 100).toInt()
+        }.getOrNull()
+    }
+
     fun seek(ms: Long) {
         if (ownsMedia()) client?.seek(MediaSeekOptions.Builder().setPosition(ms).build())
     }
 
-    private fun activeTracks(enabled: Boolean) = if (enabled) longArrayOf(TEXT_TRACK) else longArrayOf()
+    private fun toggledTracks(enabled: Boolean): LongArray {
+        val others = (client?.mediaStatus?.activeTrackIds ?: longArrayOf()).filter { it != TEXT_TRACK }
+        return (if (enabled) others + TEXT_TRACK else others).toLongArray()
+    }
 
     fun speed(rate: Double, done: (Boolean) -> Unit) = control(done) { it.setPlaybackRate(rate) }
 
     fun captions(show: Boolean, done: (Boolean) -> Unit) = control(done) {
-        it.setActiveMediaTracks(activeTracks(show))
+        it.setActiveMediaTracks(toggledTracks(show))
     }
 
     private fun control(
@@ -240,6 +307,7 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         val shouldStop = stop && ownsMedia()
         generation++
         currentUrl = null
+        loadedSubtitleStyle = null
         owner = null
         playingOurVideo = false
         rejoinAttempts = 0
@@ -365,9 +433,10 @@ class CastGateway(private val events: CastEvents) : SessionManagerListener<CastS
         events.connection(Link.RECONNECTING)
     }
 
-    private companion object {
-        const val TAG = "MihuraCast"
-        const val MAX_REJOINS = 3
-        const val TEXT_TRACK = 1L
+    internal companion object {
+        private const val TAG = "MihuraCast"
+        private const val MAX_REJOINS = 3
+        // Avoid colliding with in-band DASH/HLS audio and video track IDs (1, 2, ...).
+        internal const val TEXT_TRACK = 1000L
     }
 }

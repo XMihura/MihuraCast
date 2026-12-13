@@ -1,6 +1,11 @@
 package dev.luma.cast
 
 import android.content.ContentValues
+import android.app.Notification
+import android.app.NotificationManager
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import androidx.core.os.BundleCompat
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -75,7 +80,8 @@ class CastPlaybackTest {
                     check(!controller.states.value.active)
                     controller.select(uri)
                     val clip = controller.await { it.video?.uri == uri.toString() && it.phase == Phase.IDLE }
-                    val minimum = if (bitrateTest) 20_000 else 45_000
+                    val verifyTracks = args.getString("verifyTracks") == "true"
+                    val minimum = if (bitrateTest || verifyTracks) 20_000 else 45_000
                     check(clip.duration >= minimum) { "Use a test clip at least ${minimum / 1000} seconds long" }
                     if (args.getString("screenOff") == "true") {
                         val required = screenOffSeconds + 45
@@ -90,7 +96,9 @@ class CastPlaybackTest {
                             }
                     }
                     try {
-                        if (args.getString("verifyOptions") == "true") {
+                        if (verifyTracks) {
+                            verifyLiveTracks(controller)
+                        } else if (args.getString("verifyOptions") == "true") {
                             verifyOptions(controller)
                         } else if (bitrateTest) {
                             measureDirectPlayback(app, controller)
@@ -207,6 +215,43 @@ class CastPlaybackTest {
         }
     }
 
+    private suspend fun verifyLiveTracks(controller: Controller) = with(controller) {
+        val clip = checkNotNull(states.value.video)
+        require(clip.audioTracks.size >= 2 && clip.subtitles.isNotEmpty())
+        start(Destination.CAST, profile = Profile.STANDARD)
+        await { it.phase == Phase.PLAYING && it.position >= 1_000 }
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        val session = withTimeout(10_000) {
+            var token: MediaSession.Token? = null
+            while (token == null) {
+                delay(200)
+                token = notifications.activeNotifications.firstNotNullOfOrNull {
+                    BundleCompat.getParcelable(it.notification.extras, Notification.EXTRA_MEDIA_SESSION,
+                        MediaSession.Token::class.java)
+                }
+            }
+            token
+        }
+        val remote = MediaController(app, session).transportControls
+        remote.pause()
+        await { it.phase == Phase.PAUSED }
+        remote.seekTo(12_000L)
+        await { it.phase == Phase.PAUSED && it.position in 11_000..13_000 }
+        chooseAudio(clip.audioTracks[1])
+        await { !it.switchingAudio && it.video?.selectedAudio == clip.audioTracks[1] && it.phase == Phase.PAUSED }
+        chooseCaptions(clip.subtitles.first())
+        await { !it.loadingCaptions && it.options.captions != null && it.phase == Phase.PAUSED }
+        check(states.value.position in 11_000..13_000)
+        remote.rewind()
+        await { it.phase == Phase.PAUSED && it.position in 1_000..3_000 }
+        remote.play()
+        await { it.phase == Phase.PLAYING && it.position > 4_000 }
+        remote.fastForward()
+        await { it.phase == Phase.PLAYING && it.position >= 14_000 }
+        remote.stop()
+        await { !it.active }
+    }
+
     private suspend fun verifyOptions(controller: Controller) = with(controller) {
         val clip = checkNotNull(states.value.video)
         val degrees = args.getString("rotation")?.toInt() ?: 0
@@ -232,7 +277,7 @@ class CastPlaybackTest {
                 check(response.await() && remote.mediaInfo?.contentId == id && states.value.problem == null)
                 val status = checkNotNull(remote.mediaStatus)
                 pos = status.streamPosition
-                val active = status.activeTrackIds?.contains(1L) == true
+                val active = status.activeTrackIds?.contains(CastGateway.TEXT_TRACK) == true
                 val size = status.videoInfo
                 Log.i(TAG, "options tvMs=$pos rate=${status.playbackRate} cc=$active tv=${size?.width}x${size?.height}")
                 val turned = degrees % 180 != 0

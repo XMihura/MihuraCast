@@ -12,8 +12,13 @@ import kotlinx.coroutines.sync.withLock
 class MediaStream(
     val path: String,
     val mime: String,
-    val resource: suspend (String) -> Resource?,
+    private val open: suspend (String) -> Resource?,
 ) {
+    @Volatile var captions: Captions? = null
+    val resource: suspend (String) -> Resource? = { name ->
+        if (name == CAPTION_FILE) captions?.resource else open(name)
+    }
+
     companion object {
         suspend fun prepare(
             context: Context,
@@ -23,20 +28,27 @@ class MediaStream(
             cache: File,
             scope: CoroutineScope,
             options: PlaybackOptions = PlaybackOptions(),
+            allowDash: Boolean = true,
             progress: (Float) -> Unit,
         ): MediaStream = withContext(Dispatchers.IO) {
             val reader = VideoReader(context)
             val converter = Conversion(context, video, options.rotation)
             fun stream(path: String, mime: String, open: suspend (String) -> Resource?) =
-                MediaStream(path, mime) { name ->
-                    if (name == CAPTION_FILE) options.captions?.resource else open(name)
+                MediaStream(path, mime, open).apply { captions = options.captions }
+            if (allowDash && destination == Destination.CAST && !File(cache, "movie.mp4").exists()) {
+                DashStream.create(context, video, mode, cache, converter, scope)?.let {
+                    it.captions = options.captions
+                    return@withContext it
                 }
+            } else if (!allowDash) {
+                File(cache, "dash").deleteRecursively()
+            }
             // Explicit compatibility uses a self-contained MP4 even for receivers without HLS support.
             if (mode == Mode.TRANSCODE && destination == Destination.CAST && video.durationMs > 0) {
                 if (video.preferRotatedFile(options.rotation)) {
                     val file = File(cache, "movie.mp4")
                     try {
-                        converter.mp4(mode, file, progress)
+                        converter.movie(mode, file, progress)
                         val movie = Resource.file("video/mp4", file)
                         return@withContext stream(file.name, movie.type) { name -> movie.takeIf { name == file.name } }
                     } catch (_: InsufficientSpace) {
@@ -49,11 +61,20 @@ class MediaStream(
             }
             val movie = when (mode) {
                 Mode.MP4 -> reader.stream(video, "video/mp4")
-                Mode.WEBM -> reader.stream(video, "video/webm")
+                Mode.WEBM -> if (video.audioTracks.size <= 1) reader.stream(video, "video/webm") else {
+                    val file = File(cache, "movie.webm")
+                    converter.movie(mode, file, progress)
+                    Resource.file("video/webm", file)
+                }
                 else -> {
                     val file = File(cache, "movie.mp4")
-                    if (mode == Mode.SMOOTH) prepareSmoothVideo(context, video, file, options.rotation, progress)
-                    else converter.mp4(mode, file, progress)
+                    if (file.length() == 0L) {
+                        val pending = File(cache, "pending.mp4")
+                        pending.delete()
+                        if (mode == Mode.SMOOTH) prepareSmoothVideo(context, video, pending, options.rotation, progress)
+                        else converter.movie(mode, pending, progress)
+                        check(pending.length() > 0L && pending.renameTo(file))
+                    }
                     Resource.file("video/mp4", file)
                 }
             }
@@ -85,6 +106,7 @@ class MediaStream(
                 <!doctype html><html><head><meta charset="utf-8"><title>$appName</title>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <style>html,body{margin:0;background:#070914;height:100%}video{width:100%;height:100%;display:block}
+                ${if (options.captions != null) options.subtitleStyle.cueCss() else ""}
                 select,button,p{position:fixed;padding:.6em;background:#070914;color:#ffec5e;
                 border:1px solid currentColor;font:20px monospace}select{top:4%;right:4%}
                 button,p{display:none;top:36%;left:10%;width:80%;box-sizing:border-box;text-align:center}

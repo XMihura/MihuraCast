@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.system.Os
 import android.util.Size
 import androidx.core.net.toUri
 import com.arthenica.ffmpegkit.FFmpegKit
@@ -41,7 +42,9 @@ class VideoReader(private val context: Context) {
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "Video"
-        val size = descriptor(uri).use { it.statSize }
+        val (size, modified) = descriptor(uri).use {
+            it.statSize to runCatching { Os.fstat(it.fileDescriptor).st_mtime }.getOrDefault(0L)
+        }
         if (size <= 0) throw IOException("A seekable local file is required")
 
         val info = safAccess.withLock {
@@ -58,7 +61,13 @@ class VideoReader(private val context: Context) {
         val video = info.streams.firstOrNull {
             it.type == "video" && it.allProperties.optJSONObject("disposition")?.optInt("attached_pic") != 1
         } ?: throw IOException("Missing video track")
-        val audio = info.streams.firstOrNull { it.type == "audio" }
+        val audioTracks = info.streams.filter { it.type == "audio" }.map { stream ->
+            val props = stream.allProperties
+            val tags = props.optJSONObject("tags")
+            AudioTrack(props.getInt("index"), languageTag(tags?.optString("language")),
+                tags?.optString("title").orEmpty().trim().take(80), stream.codec.orEmpty(), props.optInt("channels"))
+        }
+        val audio = audioTracks.firstOrNull()
         val text = info.streams.filter { it.type == "subtitle" }
         val tracks = text.mapNotNull { stream ->
             val props = stream.allProperties
@@ -79,12 +88,21 @@ class VideoReader(private val context: Context) {
             uri.toString(), name, size, (duration * 1000).roundToLong(),
             video.width?.toInt() ?: 0, video.height?.toInt() ?: 0,
             info.format.orEmpty(), video.codec.orEmpty(), audio?.codec, video.format.orEmpty(), fps,
-            tracks, text.size > tracks.size, swapsAxes, audio?.allProperties?.optInt("channels") ?: 0
+            tracks, text.size > tracks.size, swapsAxes, audio?.channels ?: 0,
+            audioTracks = audioTracks, modified = modified
         )
     }
 
     private fun descriptor(uri: Uri) = resolver.openFileDescriptor(uri, "r")
         ?: throw IOException("Could not open document")
+
+    // Reopen the original even on a cache hit. A grant may have been revoked or
+    // the file replaced while the TV was disconnected.
+    fun stillAvailable(video: Video): Boolean = runCatching {
+        descriptor(video.uri.toUri()).use {
+            it.statSize == video.size && (video.modified == 0L || Os.fstat(it.fileDescriptor).st_mtime == video.modified)
+        }
+    }.getOrDefault(false)
 
     fun stream(video: Video, type: String) = Resource(type, video.size) { offset ->
         ParcelFileDescriptor.AutoCloseInputStream(descriptor(video.uri.toUri())).at(offset)

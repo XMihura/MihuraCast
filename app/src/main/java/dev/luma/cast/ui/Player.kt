@@ -89,10 +89,7 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
 
     when (state.phase) {
         Phase.IDLE -> {
-            if (state.loadingCaptions) {
-                Primary(stringResource(R.string.captions_load), enabled = false) {}
-                TextButton({ controller.chooseCaptions() }) { Text(stringResource(R.string.cancel_cc)) }
-            } else if (state.link == Link.CONNECTED && state.receiver == Receiver.AUDIO_ONLY) {
+            if (state.link == Link.CONNECTED && state.receiver == Receiver.AUDIO_ONLY) {
                 Text(stringResource(R.string.audio_only), color = Signal)
                 TextButton(onClick = connect) { Text(stringResource(R.string.connect_tv)) }
             } else if (state.link == Link.CONNECTED && state.resumeFromMs != null) {
@@ -111,11 +108,14 @@ internal fun Player(state: PlayerState, controller: Controller, connect: () -> U
             } else if (state.link == Link.UNAVAILABLE) {
                 Text(stringResource(R.string.no_cast), color = Muted)
                 Spacer(Modifier.height(12.dp))
-                Primary(stringResource(R.string.open_browser), Symbol.Browser) { confirmBrowser = true }
+                Primary(stringResource(R.string.open_browser), Symbol.Browser, enabled = !state.loadingCaptions) { confirmBrowser = true }
             } else {
                 Primary(stringResource(R.string.connect_tv), Symbol.Cast, onClick = connect)
             }
-            if (state.link != Link.UNAVAILABLE && !state.loadingCaptions) {
+            if (state.loadingCaptions) {
+                Text(stringResource(R.string.captions_load), Modifier.padding(top = 8.dp), color = Muted)
+                TextButton({ controller.chooseCaptions() }) { Text(stringResource(R.string.cancel_cc)) }
+            } else if (state.link != Link.UNAVAILABLE) {
                 Spacer(Modifier.height(6.dp))
                 TextButton({ confirmBrowser = true }) {
                     Glyph(Symbol.Browser, modifier = Modifier.size(19.dp))
@@ -211,7 +211,23 @@ private fun Controls(state: PlayerState, mode: Mode, tv: String, controller: Con
     }
     Text(label, color = Cyan, fontWeight = FontWeight.Medium, fontSize = 17.sp, textAlign = TextAlign.Center)
     Spacer(Modifier.height(5.dp))
-    Text(stringResource(mode.text()), fontSize = 13.sp, color = Muted)
+    val detail = when {
+        state.switchingAudio -> R.string.switch_audio
+        state.loadingCaptions -> R.string.captions_load
+        mode == Mode.AUDIO -> R.string.aac_stereo
+        mode == Mode.REMUX -> R.string.original_video
+        mode == Mode.TRANSCODE -> R.string.h264_video
+        else -> mode.text()
+    }
+    val detailText = if (state.switchingAudio && state.fraction != null) {
+        "${stringResource(detail)} ${(state.fraction * 100).toInt()}%"
+    } else {
+        stringResource(detail)
+    }
+    Text(detailText, fontSize = 13.sp, color = Muted)
+    if (state.switchingAudio) {
+        TextButton({ controller.cancelAudioSwitch() }) { Text(stringResource(R.string.cancel)) }
+    }
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration = state.duration.coerceAtLeast(1)
     val fraction = scrub ?: (state.position.toFloat() / duration).coerceIn(0f, 1f)

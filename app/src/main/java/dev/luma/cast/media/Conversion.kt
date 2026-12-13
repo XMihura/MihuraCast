@@ -33,12 +33,14 @@ internal class Conversion(private val context: Context, private val video: Video
         }
     }
 
-    suspend fun mp4(mode: Mode, output: File, progress: (Float) -> Unit) = safAccess.withLock {
+    suspend fun movie(mode: Mode, output: File, progress: (Float) -> Unit) = safAccess.withLock {
         val encode = mode == Mode.TRANSCODE || mode == Mode.COMPATIBLE
         val estimate = if (encode && video.durationMs > 0) video.durationMs * 550 else video.size
         if (StatFs(output.parent!!).availableBytes < estimate + 32L * 1024 * 1024) throw InsufficientSpace()
         // Put the MP4 index before the video for receivers that don't seek to the end on startup.
-        val args = input() + tracks(mode) + listOf("-movflags", "+faststart", "-f", "mp4", output.path)
+        val format = if (mode == Mode.WEBM) listOf("-f", "webm")
+            else listOf("-movflags", "+faststart", "-f", "mp4")
+        val args = input() + tracks(mode) + format + output.path
         execute(args, progress)
     }
 
@@ -55,15 +57,36 @@ internal class Conversion(private val context: Context, private val video: Video
         execute(args) {}
     }
 
-    private fun input(start: String? = null): List<String> = buildList {
+    /** Keep the demuxer and muxer on the same millisecond clock. Decide at each
+     * keyframe and retain the entire GOP in decode order. Cutting by individual
+     * PTS would put HEVC leading pictures before the keyframe they reference. */
+    suspend fun dash(mode: Mode, startMs: Long, lengthMs: Long, last: Boolean, output: File) = safAccess.withLock {
+        val start = Timeline.seconds(startMs)
+        val end = Timeline.seconds(lengthMs)
+        val args = input(start, absoluteSeek = true) + tracks(mode) + buildList {
+            val upper = if (last) lengthMs + 250 else lengthMs - 6
+            val keepGop = "if(key,st(0,between(pts,-5,$upper)),ld(0))"
+            addAll(listOf("-copytb", "1", "-bsf:v", "noise=drop='not($keepGop)'"))
+            if (mode == Mode.AUDIO) {
+                addAll(listOf("-af", "aresample=48000:async=1:first_pts=0,apad,atrim=end_sample=${lengthMs * 48}"))
+            }
+            addAll(listOf("-bsf:a", "noise=drop='lt(pts,0)'", "-t", end, "-output_ts_offset", start,
+                "-format_options", "video_track_timescale=1000", "-seg_duration", "60", "-f", "dash", output.path))
+        }
+        execute(args) {}
+    }
+
+    private fun input(start: String? = null, absoluteSeek: Boolean = false): List<String> = buildList {
         addAll(listOf("-hide_banner", "-nostdin", "-y", "-v", "error", "-abort_on", "empty_output_stream"))
         addAll(inputOptions)
+        if (absoluteSeek) addAll(listOf("-seek_timestamp", "1"))
         if (start != null) addAll(listOf("-ss", start))
         addAll(listOf("-i", FFmpegKitConfig.getSafParameterForRead(context, video.uri.toUri())))
     }
 
     private fun tracks(mode: Mode): List<String> = buildList {
-        addAll(listOf("-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1"))
+        val audio = video.audioIndex?.let { "0:$it" } ?: "0:a:0?"
+        addAll(listOf("-map", "0:V:0", "-map", audio, "-map_metadata", "-1", "-map_chapters", "-1"))
         if (mode == Mode.TRANSCODE || mode == Mode.COMPATIBLE) {
             val original = checkNotNull(video.encodingSize(rotation))
             val frame = encoder?.second ?: original
@@ -90,7 +113,7 @@ internal class Conversion(private val context: Context, private val video: Video
             addAll(listOf("-c:v", "copy"))
             if (video.videoCodec == "hevc") addAll(listOf("-tag:v", "hvc1"))
         }
-        if (mode == Mode.REMUX) addAll(listOf("-c:a", "copy"))
+        if (mode == Mode.REMUX || mode == Mode.WEBM) addAll(listOf("-c:a", "copy"))
         else addAll(listOf("-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"))
     }
 

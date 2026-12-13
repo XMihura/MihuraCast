@@ -16,7 +16,7 @@ android {
         // The native media engine ships only these two ABIs.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,7 +52,7 @@ android {
         create("alpha") {
             initWith(getByName("release"))
             applicationIdSuffix = ".alpha"
-            versionNameSuffix = "-alpha.1"
+            versionNameSuffix = "-alpha.2"
             matchingFallbacks += "release"
         }
         create("preview") {

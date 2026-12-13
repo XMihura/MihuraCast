@@ -17,7 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal val textCodecs = setOf("subrip", "mov_text", "webvtt", "ass", "ssa", "text", "srt")
-private const val MAX_BYTES = 4 * 1024 * 1024
+internal const val MAX_BYTES = 4 * 1024 * 1024
 internal const val CAPTION_FILE = "captions.vtt"
 val playbackSpeeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
@@ -32,6 +32,7 @@ data class PlaybackOptions(
     val speed: Double = 1.0,
     val captions: Captions? = null,
     val showCaptions: Boolean = true,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
 ) {
     init {
         require(rotation in setOf(0, 90, 180, 270))
@@ -71,11 +72,19 @@ internal suspend fun prepareCaptions(
     context: Context, video: Video, embedded: SubtitleTrack? = null, external: Uri? = null,
 ): Captions = withContext(Dispatchers.IO) {
     require((embedded == null) != (external == null))
+    if (embedded != null) {
+        require(embedded in video.subtitles && embedded.index != null)
+        if (embedded.codec == "subrip") {
+            video.indexed(context) { subtitles(embedded.index) }?.let {
+                return@withContext Captions(embedded, it)
+            }
+        }
+    }
     val output = File.createTempFile("captions-", ".vtt", context.cacheDir)
     var source: File? = null
     try {
         val track = if (external == null) {
-            requireNotNull(embedded).also { require(it in video.subtitles && it.index != null) }
+            requireNotNull(embedded)
         } else {
             require(external.scheme == "content")
             val resolver = context.contentResolver
@@ -100,22 +109,33 @@ internal suspend fun prepareCaptions(
             file.writeText(text)
             SubtitleTrack(null, "und", name.take(100), ext)
         }
-        safAccess.withLock {
-            val input = if (track.index != null) {
-                inputOptions + listOf("-i", FFmpegKitConfig.getSafParameterForRead(context, video.uri.toUri()),
-                    "-map", "0:" + track.index)
-            } else {
+        suspend fun convert(input: List<String>) {
+            val args = listOf("-nostdin", "-v", "error", "-y", "-abort_on", "empty_output_stream") +
+                input + listOf("-map_metadata", "-1", "-c:s", "webvtt", "-fs", MAX_BYTES.toString(),
+                    "-f", "webvtt", output.path)
+            Conversion(context, video).execute(args) {}
+        }
+        when {
+            track.index == null -> {
                 val format = when (track.codec) {
                     "ass", "ssa" -> "ass"
                     "vtt" -> "webvtt"
                     else -> "srt"
                 }
-                listOf("-protocol_whitelist", "file", "-f", format, "-i", checkNotNull(source).path, "-map", "0:s:0")
+                convert(listOf("-protocol_whitelist", "file", "-f", format, "-i", checkNotNull(source).path, "-map", "0:s:0"))
             }
-            val args = listOf("-nostdin", "-v", "error", "-y", "-abort_on", "empty_output_stream") +
-                input + listOf("-map_metadata", "-1", "-c:s", "webvtt", "-fs", MAX_BYTES.toString(),
-                    "-f", "webvtt", output.path)
-            Conversion(context, video).execute(args) {}
+            "matroska" in video.format.split(',') -> {
+                // An unindexed text track needs a sequential scan. Give it its own local
+                // descriptor so it cannot monopolise the SAF bridge used for playback.
+                checkNotNull(context.contentResolver.openFileDescriptor(video.uri.toUri(), "r")).use { fd ->
+                    convert(listOf("-protocol_whitelist", "pipe", "-f", "matroska", "-discard:v", "all",
+                        "-discard:a", "all", "-i", "pipe:${fd.fd}", "-map", "0:${track.index}"))
+                }
+            }
+            else -> safAccess.withLock {
+                convert(inputOptions + listOf("-i", FFmpegKitConfig.getSafParameterForRead(context, video.uri.toUri()),
+                    "-map", "0:${track.index}"))
+            }
         }
         require(output.length() in 1L until MAX_BYTES.toLong())
         val bytes = output.readBytes()

@@ -4,11 +4,11 @@
 
 MihuraCast plays videos stored on an Android phone on a TV. The interface follows the phone’s English or Spanish language setting. It works with 64-bit Android 8.0 or newer on ARM64 and x86-64.
 
-## MihuraCast Alpha 1
+## MihuraCast Alpha 2
 
-[Download the signed APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk) · [Release notes](https://github.com/XMihura/MihuraCast/releases/tag/v1.0.0-alpha.1) · [SHA-256](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.1/MihuraCast-1.0.0-alpha.1.apk.sha256)
+[Download the signed APK](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.2/MihuraCast-1.0.0-alpha.2.apk) · [Release notes](https://github.com/XMihura/MihuraCast/releases/tag/v1.0.0-alpha.2) · [SHA-256](https://github.com/XMihura/MihuraCast/releases/download/v1.0.0-alpha.2/MihuraCast-1.0.0-alpha.2.apk.sha256)
 
-Install **MihuraCast Alpha** on the phone. It has its own icon and storage and can coexist with Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. The signed APK is available without a GitHub account.
+Install **MihuraCast Alpha** over Alpha 1 to keep your settings. It has its own icon and storage and can coexist with Preview, Beta and Debug. The APK includes ARM64 and x86-64 libraries for Android 8 or later. The signed APK is available without a GitHub account.
 
 <p>
   <img src="assets/home.png" width="31%" alt="Choose a video on Android">
@@ -26,14 +26,21 @@ Install **MihuraCast Alpha** on the phone. It has its own icon and storage and c
 
 The same local link can serve independent viewers. Each viewer uses additional Wi-Fi bandwidth. Google Cast controls one receiver at a time. There is no synchronized multi-room playback, native AirPlay, DLNA or Miracast discovery. TV browser and network player links work without Google Play services. Devices must be able to reach the phone over local IPv4.
 
-**Testing status** · Previous builds played videos on a Philips Android TV from a Samsung phone. Alpha 1 adds compatibility and recovery changes tested on a PC. Extended screen-off playback, individual TV models and remote controls still need physical verification. See the [device test checklist](#manual-checks) and [report your results](https://github.com/XMihura/MihuraCast/issues/new?template=compatibility.md).
+**Testing status** · A Samsung phone and Philips Android TV were used to test the Alpha 2 preview. The final subtitle refresh change has automated coverage and still needs confirmation on physical TVs. Extended screen-off playback, individual TV models and remote controls still need physical verification. See the [device test checklist](#manual-checks) and [report your results](https://github.com/XMihura/MihuraCast/issues/new?template=compatibility.md).
+
+## Changes since Alpha 1
+
+- Switch audio or subtitles while casting, including when paused. You can also open another subtitle file.
+- Pick a subtitle style and size. MihuraCast remembers them and refreshes the current track when you change them.
+- Start supported indexed MKVs without converting the entire movie. Reconnect to the same video to reuse prepared media while it is cached.
+- Control playback from the Android notification and lock screen.
 
 ## Watch on a TV with Google Cast
 
 1. Install the APK on the **phone**. Connect the phone and TV to the same trusted Wi-Fi network.
 2. Tap **Connect** and select the TV. MihuraCast uses the [Google Cast default receiver](https://developers.google.com/cast/docs/web_receiver). No separate TV app or developer account is needed.
-3. Tap **Choose video** or share a video from another app to MihuraCast. Choose any subtitles, rotation or playback speed, then tap **Play on** followed by the TV name.
-4. Use the phone to pause, seek or skip ten seconds. **Stop** ends the stream. The Cast button manages the connection.
+3. Tap **Choose video** or share a video from another app to MihuraCast. Choose the audio track, subtitles, rotation and playback speed, then tap **Play on** followed by the TV name.
+4. Use the app or the playback notification to pause, resume and skip ten seconds. **Stop** ends the stream. The Cast button manages the connection. Android decides which controls appear on the lock screen. Browser viewers use their own playback controls.
 
 If the TV does not appear, check Google Play services on the phone and Google Cast on the TV. Avoid guest networks that isolate devices. If the TV is listed but won’t connect, check that it’s awake and reconnect the phone to Wi-Fi.
 
@@ -45,9 +52,14 @@ If the TV keeps reporting a stalled video, the app tries one reload after 45 sec
 
 While streaming, a foreground service keeps the CPU awake with a renewable, time-limited lock. A pause releases it after one minute. On Android 8–13, the service also requests a Wi-Fi performance lock during screen-off Cast playback on Wi-Fi. [Android 14 and newer](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_HIGH_PERF) limit this lock to screen-on use, so MihuraCast skips it on those versions. The app never switches saved networks or changes battery settings.
 
-## Subtitles, rotation and speed
+## Audio, subtitles, rotation and speed
 
-- **Subtitles** lists the text tracks in the video, including SRT and ASS in MKV and timed text in MP4. Choose a track before playing or open an external SRT, VTT, ASS or SSA file up to 4 MB. MihuraCast converts only the selected track to WebVTT on the phone. Some formatting is lost. Image subtitles such as PGS need a separate text file. During Cast playback, tap **CC** to hide or show the selected track. Stop playback to choose a different one.
+Choose tracks before sharing a browser link. During Google Cast playback you can change tracks on the phone. A new audio track or an additional subtitle file can briefly reload the TV at the current position. The app requests the same speed and paused or playing state. Turning subtitles off and on uses the existing track. If you change the style while subtitles are hidden, it takes effect when you turn them back on.
+
+- **Audio** appears for videos with multiple audio tracks. The picker shows the language, title, codec and channel count when available. The first track is selected initially.
+
+- **Subtitles** lists the text tracks in the video, including SRT and ASS in MKV and timed text in MP4. Choose a track or open an external SRT, VTT, ASS or SSA file up to 4 MB. MihuraCast converts only the selected track to WebVTT on the phone. Some formatting is lost. Image subtitles such as PGS need a separate text file. Indexed SubRip tracks in MKV files can be read directly from their text blocks. Other tracks may take longer. You can start casting while they load. The last three embedded text tracks stay in memory while the video is selected.
+- **Subtitles → Style** previews Classic, Tarantino (golden yellow with a dark shadow), Ice blue and High contrast in three sizes. The app remembers your choice across videos. When you change the style while casting, the TV briefly reloads the same stream at your current position. You keep the selected track, speed and play or pause state. The phone reuses the prepared video and subtitles. For browser playback, choose your style before sharing. Rendering varies by TV and browser.
 - **Rotate** turns the image clockwise by 90°, 180° or 270°. Choose the angle before playback. The phone creates a temporary H.264 version at up to 720p and keeps the original intact. This uses additional battery and can take time.
 - **Speed** offers seven settings from 0.5× to 2×. You can also change it during playback using the phone for Cast or the speed menu in the TV browser. Support depends on the receiver. Select 1× if playback is uneven.
 
@@ -65,18 +77,21 @@ The video screen shows the original file’s average bitrate when the size and d
 
 | Source | What the phone does |
 | --- | --- |
-| High-bitrate 50–60 fps AVC or HEVC MP4 with mono or stereo AAC, or no audio | Normally selects **Smooth playback**. Prepares a local H.264 SDR copy at up to 720p, preserving source frame timing and orientation. Choose 0° rotation and **Standard** to play the original. |
-| Compatible MP4 or WebM | Serves the original bytes directly with independent readers for seeks. |
-| MKV, MOV or AVI with compatible tracks | Copies the tracks into a temporary MP4, preserving video quality. |
-| Compatible video with multichannel audio, DTS, AC-3 or other unsupported audio | Copies the video and encodes the first audio track to AAC stereo. |
+| High-bitrate 50–60 fps AVC or HEVC MP4 with a single mono or stereo AAC track, or no audio | Normally selects **Smooth playback**. Prepares a local H.264 SDR copy at up to 720p, preserving source frame timing and orientation. Choose 0° rotation and **Standard** to play the original. |
+| Compatible MP4 or WebM with at most one audio track | Serves the original bytes directly with independent readers for seeks. |
+| Indexed MKV with supported H.264 or HEVC video on Cast | In Standard mode the phone can copy the video into seekable DASH segments on demand and prepare only the chosen audio. |
+| Other compatible MKVs, MOVs, AVIs or multi-audio MP4 and WebM files | Repackages the video with the selected audio in MP4 or WebM. |
+| Compatible video with multichannel audio, DTS, AC-3 or other unsupported audio | Copies the video and encodes the selected audio track to AAC stereo. |
 | Older video codecs such as MPEG-4 Part 2 in AVI | Uses Android MediaCodec to encode H.264 at up to 720p and 30 fps. |
 | Compatibility mode | Prepares a complete MP4 up to 720p and 30 fps with H.264 video and AAC stereo when audio is present, even for clips that also offer Smooth playback. |
 
 Tap **Change** under the playback controls to select a mode. **Standard** preserves compatible tracks. For supported high-frame-rate clips **Smooth playback** starts selected at 24 Mbps and above. The app also suggests a mode based on the [documented video limits](https://developers.google.com/cast/docs/media#video_codecs) of receivers reporting Chromecast, Nest Hub or Nest Hub Max. Model hints are approximate and you can override them. Unknown devices keep the regular file-based preference. In Smooth playback the phone targets 8 Mbps of video, and actual output depends on the encoder and the scene. Android Media3 handles conversion and HDR tone mapping. Preparation uses battery and temporary space before playback starts. Choosing Standard avoids that work on compatible originals. The app cannot add missing source frames or set the TV panel’s refresh rate.
 
-In Standard mode on Cast, video conversion of clips with known duration normally produces a seekable HLS playlist. MihuraCast generates six-second segments on demand, prepares one ahead and retains up to three. For small rotated clips up to one minute, the app can prepare a temporary MP4 to reduce startup time. It falls back to segments if the storage check fails. Compatibility mode, repackaging, audio-only conversion, browser conversion and videos with unknown duration that require conversion need space for a complete temporary MP4 before playback. Large movies can take time to prepare. Temporary files are removed at the end of a session and leftover sessions are cleaned up on the next launch.
+In Standard mode the MKV fast path uses the file’s keyframe index. It requires a usable timeline of at least 20 seconds and audio that can be copied as AAC or converted to stereo AAC. The phone builds the first segment before connecting the player and serves later segments when requested, including after a seek. The disk cache targets 384 MiB and keeps the first segment plus recent ones, up to 32 in total. If the index is unsuitable or the receiver rejects the initial DASH load, the app can prepare a complete MP4. Large files can take time and need substantial free space in that case.
 
-The sender uses the first non-cover video track and first audio track for conversions. Protected files, non-seekable cloud streams and audio track selection are outside this version. HEVC and newer WebM codecs depend on the receiver. The H.264 fallback depends on a working Android encoder.
+Video conversion in Standard mode on Cast normally uses a seekable HLS playlist when the duration is known. The phone prepares one six-second segment ahead and retains up to three. Short rotated clips can use a temporary MP4. Compatibility mode and browser conversions prepare a complete file. HEVC and newer WebM codecs depend on the receiver. H.264 conversion needs a working Android encoder. Protected files and non-seekable cloud streams are unsupported.
+
+**Stop** closes the network endpoint. To make reconnecting faster, the phone can keep the last successful preparation in private cache for up to 30 minutes between sessions, including prepared DASH segments. It checks the source, audio selection, rotation and conversion mode before reuse. Switching files, low storage, clearing recent videos or restarting the app can discard the cache. Reconnecting creates a fresh private link.
 
 ## Build and test
 
@@ -121,6 +136,7 @@ Press Ctrl+C to end log capture. If the app restarts, look up its new process ID
 ## Checks on a real TV
 
 - The opt-in `CastPlaybackTest` uses the real Cast receiver and changes what is playing on it. Use an idle TV with a unique name and a synthetic MP4, MKV or AVI at least 45 seconds long. The default run pauses for one second, resumes, seeks near the end and returns to 12 seconds. Add `-e continuous true` to play the first 40 seconds without any control commands. Logcat tag `CastPlaybackTest` reports sender state, position, process CPU time and bytes sent. Check picture and sound at the TV too.
+- To check live track changes and notification actions, stage `app/src/androidTest/assets/multitrack.mkv` in the same folder used below. Allow notifications and pass `-e verifyTracks true -e castSample multitrack.mkv` in place of `-e castSample sync.mp4`. The test pauses through Android’s media session, seeks to 12 seconds, switches from the 400 Hz English track to the 800 Hz Spanish track, adds captions while paused and exercises the transport controls. Check the picture, sound and subtitles on the TV. The synthetic clip is 23 seconds long.
 - To test subtitles, rotation and speed, use a landscape clip with an embedded Spanish text track. Add `-e verifyOptions true -e rotation 90` to the instrument command below. The test checks the receiver’s dimensions, subtitle selection, speed changes and progress after seeking. Repeat with `-e rotation 0` for the original orientation. Add `-e continuous true` to watch the picture and subtitles for about 40 seconds at normal speed.
 - For a screen-off test use a clip at least 90 seconds long and add `-e screenOff true`. For a six-minute test, add `-e screenOffSeconds 360` and use a clip at least 405 seconds long. Lock the phone within 25 seconds of `ready-to-lock` in Logcat. Leave the screen off until the test finishes. The test checks receiver progress with fresh Cast status requests and confirms a backward seek to 12 seconds. The default interval is 45 seconds.
 - Filter Logcat with `adb logcat -v threadtime -s MihuraCast:I CastPlaybackTest:I` to correlate screen events, Cast status codes, the last receiver timestamp, time since the last HTTP transfer, reconnect attempts and the final outcome. These diagnostics omit filenames, private links and Wi-Fi names. Debug builds keep the last 24 Cast events in private storage. To read them after an interruption, run `adb shell run-as dev.luma.cast.debug cat no_backup/cast-events.log`. Alpha builds do not save this journal.
@@ -147,7 +163,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Test clip transfer failed' }
 ### Manual checks
 
 - Start with H.264/AAC MP4. Seek near the end, pause, lock the phone and resume.
-- Check a full-length MKV for audio sync and preparation time. Try an AVI and seek beyond the first few segments.
+- For a full-length MKV, time the first frame and seek to the middle and near the end. Switch audio while playing and while paused. Add an external subtitle file during playback. Switch between Classic and Tarantino, then change text size without selecting a different track. Check the same line while paused, and check lip sync across several keyframes. Stop, reconnect and time the first frame again. Try an AVI and seek beyond the first few segments.
 - Stop from the phone notification and verify the TV can no longer fetch the video. Reconnect after a Wi-Fi interruption.
 - Try a browser with autoplay blocked, then a network player. Check that changing the position in one player leaves the other player alone. Stop sharing and verify that new requests fail.
 - Compare Standard and Compatibility mode on the same file. Include Smooth playback for eligible clips.
